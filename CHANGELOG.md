@@ -18,6 +18,7 @@ Breaking changes are marked **BREAKING**.
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.11–3.12 (`requires-python = ">=3.11,<3.13"`).
+- Add explicit dependency on Pytorch.
 - Pattern functions skip copies that no longer exist instead of raising errors.
 - Replace optional dependencies with "[dependency-groups]" and pin to exact versions.
 - Remove unused dependency `torchvision` from Installation documentation.
