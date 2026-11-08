@@ -17,7 +17,7 @@ Breaking changes are marked **BREAKING**.
 ### Changed
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
-- Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
+- Supported Python versions are now 3.11–3.12 (`requires-python = ">=3.11,<3.13"`).
 - Pattern functions skip copies that no longer exist instead of raising errors.
 - **BREAKING:** The `*_per_expansion*` and `*_by_pattern_level` functions take the positions first and the expansion ids after them (in the setters, after `value`). Calls that pass the ids by position need to pass them by keyword, e.g. `add_edges_per_expansion([0], [1], src_expansion_ids=[0], dest_expansion_ids=[0])`.
 
@@ -26,6 +26,7 @@ Breaking changes are marked **BREAKING**.
 ### Removed
 
 - **BREAKING:** `add_chain` no longer provides the `v_ind` and `y_unit_coord` default attributes.
+- **BREAKING:** drop support for end-of-life Python 3.9 & 3.10
 
 ### Fixed
 
