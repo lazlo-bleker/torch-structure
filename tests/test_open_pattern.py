@@ -634,7 +634,7 @@ def test_replicate_levels_still_deduplicates():
     assert undirected_edges(graph) == [(0, 3), (1, 6), (2, 5), (4, 7)]
 
 
-def test_set_edge_attr_by_pattern_raises_when_the_full_family_is_absent():
+def test_set_edge_attr_by_pattern_skips_copies_that_were_never_added():
 
     data = build(rot_mirror_rot())
     data.add_edges_per_expansion_by_pattern(
@@ -647,8 +647,9 @@ def test_set_edge_attr_by_pattern_raises_when_the_full_family_is_absent():
     mask[0] = True
 
     # the default replicates on every level, but only the frozen family was ever added
-    with pytest.raises(ValueError, match="No edge found for a pattern copy"):
-        data.set_edge_attr_by_pattern("force", mask, torch.tensor([[9.]]))
+    data.set_edge_attr_by_pattern("force", mask, torch.tensor([[9.]]))
+
+    assert data.force.view(-1).tolist() == [9.] * data.num_edges
 
 
 def test_replicate_levels_rejects_edges_of_several_patterns():
