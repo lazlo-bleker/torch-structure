@@ -16,6 +16,7 @@ Breaking changes are marked **BREAKING**.
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
 - Pattern functions skip copies that no longer exist instead of raising errors.
+
 ### Deprecated
 
 ### Removed
