@@ -672,8 +672,6 @@ class StructData(TSMixin, pyg.data.Data):
         # the node at every expansion position of each node's expansion; a merged copy's position gives its twin's node
         lookup, rows = self._build_expansion_lookup(self.expansion_id.view(-1)[nodes])
         members = lookup[rows, :pattern_size]
-        if torch.any(members == -1):
-            raise ValueError("Some expansion(s) are not intact; their nodes may have been merged or removed.")
 
         return members, self.expansion_position.view(-1)[nodes]
 
@@ -778,8 +776,7 @@ class StructData(TSMixin, pyg.data.Data):
         src_all = lookup[src_rows.unsqueeze(1), base_src.unsqueeze(1) + src_swept.unsqueeze(0)]
         dst_all = lookup[dst_rows.unsqueeze(1), base_dst.unsqueeze(1) + dst_swept]
 
-        if torch.any(exists & ((src_all == -1) | (dst_all == -1))):
-            raise ValueError("Some expansion(s) are not intact; their nodes may have been merged or removed.")
+        exists &= (src_all != -1) & (dst_all != -1)
 
         # a copy whose two ends were merged into one node is no edge, e.g. the copy of an edge across a mirror plane
         # at a node on the plane; a given loop keeps its copies
@@ -1372,8 +1369,16 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             mask (torch.Tensor): boolean tensor of shape ``[num_edges]``. Edges
                 where the mask is ``True`` are removed.
+
+        Raises:
+            ValueError: if ``mask`` does not have ``num_edges`` entries.
         """
-        keep = ~mask.view(-1)
+        mask = mask.view(-1).bool()
+
+        if mask.shape[0] != self.edge_index.shape[1]:
+            raise ValueError(f"mask must have {self.edge_index.shape[1]} entries, but has {mask.shape[0]}.")
+
+        keep = ~(mask | mask[self.reciprocal_edge.view(-1)])
         old_to_new = torch.full((keep.shape[0],), -1, dtype=torch.long)
         old_to_new[keep] = torch.arange(keep.sum())
 
@@ -1388,6 +1393,44 @@ class StructData(TSMixin, pyg.data.Data):
     def get_node_index_from_name(self, name):
 
         return (self.name == encode(name)).nonzero(as_tuple=True)[0]
+
+
+    def delete_nodes(self, mask: torch.Tensor):
+        """
+        Deletes the nodes where ``mask`` is ``True``, together with every edge that has one of
+        them as an end.
+
+        With a registered pattern, only the selected nodes are deleted.
+
+        Args:
+            mask (torch.Tensor): boolean tensor of shape ``[num_nodes]``. Nodes where the mask is
+                ``True`` are deleted.
+
+        Raises:
+            ValueError: if ``mask`` does not have ``num_nodes`` entries.
+        """
+        mask = mask.view(-1)
+
+        if mask.shape[0] != self.num_nodes:
+            raise ValueError(f"mask must have {self.num_nodes} entries, but has {mask.shape[0]}.")
+
+        keep = ~mask.bool()
+        old_to_new = torch.full((self.num_nodes,), -1, dtype=torch.long)
+        old_to_new[keep] = torch.arange(int(keep.sum()))
+
+        self.delete_edges(~(keep[self.edge_index[0]] & keep[self.edge_index[1]]))
+        self.edge_index = old_to_new[self.edge_index]
+
+        for attr in self.metadata["node_attr_list"]:
+            setattr(self, attr, getattr(self, attr)[keep])
+
+        self.num_nodes = int(keep.sum())
+
+        holes = getattr(self, "expansion_holes", None)
+        if holes is not None and holes.shape[0] > 0:
+            width = int(torch.bincount(self.pattern_matrix_id).max().item())
+            alive = self.expansion_id.view(-1) * width + self.expansion_position.view(-1)
+            self.expansion_holes = holes[torch.isin(holes[:, 0] * width + holes[:, 2], alive)]
 
 
     @requires_metadata
@@ -2374,8 +2417,6 @@ class StructData(TSMixin, pyg.data.Data):
             ValueError: if a selected node is outside any pattern.
             ValueError: if the selected nodes belong to more than one registered pattern.
             ValueError: if two selected nodes belong to the same expansion.
-            ValueError: if a selected node's expansion is no longer intact, e.g. because some of
-                its nodes were merged or removed.
             ValueError: if ``replicate_levels`` does not have one entry per nesting level of
                 the pattern.
             ValueError: if a node that several copies were merged into (see the ``merge_attr``
@@ -2414,9 +2455,10 @@ class StructData(TSMixin, pyg.data.Data):
         # a node that several copies were merged into is reached through each of their expansion positions; it is
         # written once, so the values reaching it must agree
         rows = members.reshape(-1)
+        present = rows != -1
+        rows, new_values, row_positions = rows[present], new_values[present], positions.reshape(-1)[present]
         order = torch.argsort(rows, stable=True)
-        rows, new_values = rows[order], new_values[order]
-        row_positions = positions.reshape(-1)[order]
+        rows, new_values, row_positions = rows[order], new_values[order], row_positions[order]
 
         current = getattr(self, attr)
         tolerance = self._tolerance(torch.cat([current.reshape(-1), new_values.reshape(-1)])) if new_values.is_floating_point() else 0
@@ -2583,7 +2625,7 @@ class StructData(TSMixin, pyg.data.Data):
 
         self.set_node_attr_per_expansion_by_pattern(attr, expansion_ids, positions, value, replicate_levels=replicate_levels)
 
-    def _edge_indices_for_pairs(self, src_indices: torch.Tensor, dest_indices: torch.Tensor, missing_message: str = None):
+    def _edge_indices_for_pairs(self, src_indices: torch.Tensor, dest_indices: torch.Tensor):
         all_keys = self.edge_index[0] * self.num_nodes + self.edge_index[1]
         query_keys = src_indices * self.num_nodes + dest_indices
 
@@ -2595,7 +2637,7 @@ class StructData(TSMixin, pyg.data.Data):
         found[in_range] = sorted_keys[pos[in_range]] == query_keys[in_range]
         if not torch.all(found):
             bad = torch.where(~found)[0].tolist()
-            raise ValueError(missing_message or f"No edge found for (src, dest) pairs at query index {bad}.")
+            raise ValueError(f"No edge found for (src, dest) pairs at query index {bad}.")
 
         return sort_idx[pos]
 
@@ -2828,7 +2870,6 @@ class StructData(TSMixin, pyg.data.Data):
             ValueError: if the selected edges belong to more than one registered pattern.
             ValueError: if ``replicate_levels`` does not have one entry per nesting level of
                 the pattern.
-            ValueError: if a pattern copy of a selected edge does not exist.
             ValueError: if two selected edges are pattern copies of each other but were given
                 different values.
         """
@@ -2842,11 +2883,13 @@ class StructData(TSMixin, pyg.data.Data):
             return
 
         sib_src, sib_dst, seed_edge = self._expand_edge_indices_by_pattern(src, dst, pattern_id, replicate_levels)
+
+        edge_keys = self.edge_index[0] * self.num_nodes + self.edge_index[1]
+        exists = torch.isin(sib_src * self.num_nodes + sib_dst, edge_keys)
+        sib_src, sib_dst, seed_edge = sib_src[exists], sib_dst[exists], seed_edge[exists]
         sib_value = value[seed_edge]
 
-        sib_edges = self._edge_indices_for_pairs(
-            sib_src, sib_dst, missing_message="No edge found for a pattern copy of a selected edge."
-        )
+        sib_edges = self._edge_indices_for_pairs(sib_src, sib_dst)
 
         sib_forward = self._forward_edges(sib_edges)
         order = torch.argsort(sib_forward)
