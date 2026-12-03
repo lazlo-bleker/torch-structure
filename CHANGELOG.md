@@ -15,8 +15,7 @@ Breaking changes are marked **BREAKING**.
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
-- Pattern functions skip copies that no longer exist instead of raising "Some expansion(s) are not intact" or "No edge found for a pattern copy": `set_node_attr_by_pattern` and `add_edges_by_pattern` skip positions whose node was deleted, and `set_edge_attr_by_pattern` skips edge copies that don't exist. Their `_per_expansion_by_pattern` and `_by_pattern_level` variants skip the same way.
-
+- Pattern functions skip copies that no longer exist instead of raising errors.
 ### Deprecated
 
 ### Removed
