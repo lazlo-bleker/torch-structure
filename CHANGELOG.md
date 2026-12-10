@@ -9,11 +9,13 @@ Breaking changes are marked **BREAKING**.
 ### Added
 
 - `rotate`, `translate`, `scale`, `skew` and `mirror` in `torch_structure.geometry` for transforming coordinates of shape `[N, 3]`, such as `data.coords`.
+- `delete_nodes` deletes nodes together with their edges. With a pattern, only the selected copies are deleted, and the rest of each expansion keeps following its pattern.
 
 ### Changed
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
+- Pattern functions skip copies that no longer exist instead of raising errors.
 
 ### Deprecated
 
@@ -22,6 +24,8 @@ Breaking changes are marked **BREAKING**.
 - **BREAKING:** `add_chain` no longer provides the `v_ind` and `y_unit_coord` default attributes.
 
 ### Fixed
+
+- `delete_edges` deletes both rows of an edge, whichever direction is selected. Before, the other row stayed behind with a broken reverse link.
 
 ## [0.2.0] - 2026-10-29
 
