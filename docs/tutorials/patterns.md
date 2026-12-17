@@ -136,7 +136,7 @@ data.add_patterns({"polar_net": data.nest_patterns([translation, rotation])})
 data.add_nodes_by_pattern(pattern="polar_net", coords=torch.tensor([[1.0, 0.0, 0.0]]))
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 0]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 0],
 )
 ```
 
@@ -168,7 +168,7 @@ Next, we add an edge in the rotational direction, from level positions `[0, 0]` 
 ```python
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[0, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[0, 1],
 )
 ```
 
@@ -180,7 +180,7 @@ Finally, we add an edge in the diagonal direction, from `[0, 0]` to `[1, 1]`.
 ```python
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 1],
 )
 ```
 
@@ -191,7 +191,7 @@ Nested patterns stay linked as well. Here, we move the outermost ring outwards, 
 
 ```python
 data.set_node_attr_by_pattern_level(
-    "coords", expansion_ids=[0], level_positions=[[3, 0]],
+    "coords", expansion_ids=[0], level_positions=[3, 0],
     value=torch.tensor([[5.0, 0.0, 0.0]]), replicate_levels=[False, True],
 )
 ```
@@ -218,7 +218,7 @@ data.add_patterns({"cylinder": data.nest_patterns([translation, rotation])})
 data.add_nodes_by_pattern(pattern="cylinder", coords=torch.tensor([[1.0, 0.0, 0.0]]))
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[0, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[0, 1],
 )
 ```
 
@@ -250,7 +250,7 @@ Next, we add an edge in the translational direction, from `[0, 0]` to `[1, 0]`, 
 ```python
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 0]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 0],
 )
 ```
 
@@ -262,7 +262,7 @@ Finally, we add an edge in the diagonal direction, from `[0, 0]` to `[1, 1]`.
 ```python
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 1],
 )
 ```
 
@@ -273,7 +273,7 @@ data.add_edges_by_pattern_level(
 
 ```python
 data.set_node_attr_by_pattern_level(
-    "coords", expansion_ids=[0], level_positions=[[1, 0]],
+    "coords", expansion_ids=[0], level_positions=[1, 0],
     value=torch.tensor([[1.2, 0.0, 1.0]]), replicate_levels=[False, True],
 )
 ```

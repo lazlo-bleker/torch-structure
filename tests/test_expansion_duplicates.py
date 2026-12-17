@@ -157,7 +157,7 @@ def test_per_expansion_resolves_a_merged_position():
     data.add_nodes_by_pattern(pattern="s", coords=torch.tensor([[0., 0., 0.]]))
 
     # position 4 was merged into position 0, so it addresses node 0
-    data.set_node_attr_per_expansion("load", [0], [4], torch.tensor([[0., 0., -1.]]))
+    data.set_node_attr_per_expansion("load", [4], torch.tensor([[0., 0., -1.]]), expansion_ids=[0])
     assert data.load[0].tolist() == [0., 0., -1.]
 
     data.add_edges_per_expansion(
@@ -299,7 +299,7 @@ def test_merge_redirects_positions_merged_into_a_removed_node():
     assert data.num_nodes == 1
     assert sorted(data.expansion_holes.tolist()) == [[0, 1, 0], [0, 2, 0], [0, 3, 0]]
 
-    data.set_node_attr_per_expansion("load", [0], [3], torch.tensor([[0., 0., -1.]]))
+    data.set_node_attr_per_expansion("load", [3], torch.tensor([[0., 0., -1.]]), expansion_ids=[0])
     assert data.load.tolist() == [[0., 0., -1.]]
 
 

@@ -89,14 +89,33 @@ def test_set_node_attr_per_expansion_same_expansion():
 
     # two positions of the same expansion, even with the same value
     with pytest.raises(ValueError, match="same expansion"):
-        data.set_node_attr_per_expansion_by_pattern("load", [0, 0], [1, 2], torch.zeros((2, 3)))
+        data.set_node_attr_per_expansion_by_pattern("load", [1, 2], torch.zeros((2, 3)), expansion_ids=[0, 0])
 
     # set_node_attr_per_expansion sets both
-    data.set_node_attr_per_expansion("load", [0, 0], [1, 2], torch.zeros((2, 3)))
+    data.set_node_attr_per_expansion("load", [1, 2], torch.zeros((2, 3)), expansion_ids=[0, 0])
 
     load_expected = torch.tensor([[0., 0., -1.], [0., 0., 0.], [0., 0., 0.], [0., 0., -1.]] + [[0., 0., -2.]] * 4)
 
     assert torch.equal(data.load, load_expected)
+
+
+@pytest.mark.parametrize("method", ["set_node_attr_per_expansion", "set_node_attr_per_expansion_by_pattern"])
+@pytest.mark.parametrize("positions, ids, explicit_positions, explicit_ids", [
+    (2, {}, [2], [0]),
+    (2, {"expansion_ids": 1}, [2], [1]),
+    (torch.tensor([[2], [3]]), {"expansion_ids": [0, 1]}, [2, 3], [0, 1]),
+])
+def test_set_node_attr_per_expansion_accepts_short_forms(method, positions, ids, explicit_positions, explicit_ids):
+
+    value = torch.arange(3. * len(explicit_ids)).view(-1, 3)
+
+    by_short = build_structure()
+    getattr(by_short, method)("load", positions, value, **ids)
+
+    by_explicit = build_structure()
+    getattr(by_explicit, method)("load", explicit_positions, value, expansion_ids=explicit_ids)
+
+    assert torch.equal(by_short.load, by_explicit.load)
 
 
 @pytest.mark.parametrize("method", ["set_node_attr_per_expansion", "set_node_attr_per_expansion_by_pattern"])
@@ -106,21 +125,33 @@ def test_set_node_attr_per_expansion_invalid_input(method):
 
     # expansion 2 does not exist
     with pytest.raises(ValueError, match="No node found"):
-        getattr(data, method)("load", [2], [0], torch.zeros((1, 3)))
+        getattr(data, method)("load", [0], torch.zeros((1, 3)), expansion_ids=[2])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)("load", [0, 1], torch.zeros((3, 3)), expansion_ids=[0, 1, 1])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)("load", 2, torch.zeros((2, 3)), expansion_ids=[0, 1])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)("load", [2], torch.zeros((2, 3)), expansion_ids=[0, 1])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)("load", [2, 3], torch.zeros((2, 3)), expansion_ids=0)
 
     # a pattern is registered, but no node belongs to an expansion
     data = build_structure(nodes_by_pattern=False)
     data.add_nodes(coords=torch.tensor([[0., 0., 0.]]))
 
     with pytest.raises(ValueError, match="No node found"):
-        getattr(data, method)("load", [0], [0], torch.zeros((1, 3)))
+        getattr(data, method)("load", [0], torch.zeros((1, 3)), expansion_ids=[0])
 
     # no pattern registered
     data = build_structure(with_pattern=False, nodes_by_pattern=False)
     data.add_nodes(coords=torch.tensor([[0., 0., 0.]]))
 
     with pytest.raises(AttributeError):
-        getattr(data, method)("load", [0], [0], torch.zeros((1, 3)))
+        getattr(data, method)("load", [0], torch.zeros((1, 3)), expansion_ids=[0])
 
 
 def test_set_node_attr_per_expansion_by_pattern_refuses_a_merged_position_on_a_frozen_level():
@@ -137,12 +168,12 @@ def test_set_node_attr_per_expansion_by_pattern_refuses_a_merged_position_on_a_f
 
     # with the mirror frozen, position 4 means the mirrored side, but position 0 the original one
     with pytest.raises(ValueError, match="differs on a level that replicate_levels freezes"):
-        data.set_node_attr_per_expansion_by_pattern("load", [0], [4], torch.tensor([[0., 0., -5.]]), replicate_levels=[True, False])
+        data.set_node_attr_per_expansion_by_pattern("load", [4], torch.tensor([[0., 0., -5.]]), expansion_ids=[0], replicate_levels=[True, False])
 
     assert torch.equal(data.load, torch.zeros_like(data.load))
 
     # with every level replicated, both positions reach the whole expansion
-    data.set_node_attr_per_expansion_by_pattern("load", [0], [4], torch.tensor([[0., 0., -5.]]))
+    data.set_node_attr_per_expansion_by_pattern("load", [4], torch.tensor([[0., 0., -5.]]), expansion_ids=[0])
 
     assert torch.equal(data.load, torch.tensor([[0., 0., -5.]]).expand(data.num_nodes, 3))
 
@@ -156,6 +187,6 @@ def test_set_node_attr_per_expansion_needs_one_value_row_per_entry(method, num_r
 
     # one entry, but no or two rows of value
     with pytest.raises(ValueError, match=rf"value must have one row per entry \(1\), but has {num_rows}"):
-        getattr(data, method)("load", [0], [0], torch.zeros((num_rows, 3)))
+        getattr(data, method)("load", [0], torch.zeros((num_rows, 3)), expansion_ids=[0])
 
     assert torch.equal(data.load, load_before)

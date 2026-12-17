@@ -10,12 +10,16 @@ Breaking changes are marked **BREAKING**.
 
 - `rotate`, `translate`, `scale`, `skew` and `mirror` in `torch_structure.geometry` for transforming coordinates of shape `[N, 3]`, such as `data.coords`.
 - `delete_nodes` deletes nodes together with their edges. With a pattern, only the selected copies are deleted, and the rest of each expansion keeps following its pattern.
+- The expansion ids of the `*_per_expansion*` and `*_by_pattern_level` functions can be left out, defaulting to expansion 0.
+- The `*_by_pattern_level` functions also take a single row of level positions flat, e.g. `[2, 3]` instead of `[[2, 3]]`.
+
 
 ### Changed
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
 - Pattern functions skip copies that no longer exist instead of raising errors.
+- **BREAKING:** The `*_per_expansion*` and `*_by_pattern_level` functions take the positions first and the expansion ids after them (in the setters, after `value`). Calls that pass the ids by position need to pass them by keyword, e.g. `add_edges_per_expansion([0], [1], src_expansion_ids=[0], dest_expansion_ids=[0])`.
 
 ### Deprecated
 

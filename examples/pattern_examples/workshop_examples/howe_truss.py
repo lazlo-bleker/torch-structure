@@ -29,34 +29,34 @@ data.add_nodes_by_pattern(pattern="howe_truss", coords=torch.tensor([[0.0, 0.0, 
 
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0]], dest_level_positions=[[1, 0, 0, 0]],
+    src_level_positions=[0, 0, 0, 0], dest_level_positions=[1, 0, 0, 0],
     force=torch.full((1, 1), 1.0),
 )
 
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0]], dest_level_positions=[[0, 0, 1, 0]],
-    force=torch.full((1, 1), 1.0),
-    replicate_levels=[True, True, False, True],
-)
-
-data.add_edges_by_pattern_level(
-    src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[1, 0, 0, 0]], dest_level_positions=[[0, 0, 1, 0]],
+    src_level_positions=[0, 0, 0, 0], dest_level_positions=[0, 0, 1, 0],
     force=torch.full((1, 1), 1.0),
     replicate_levels=[True, True, False, True],
 )
 
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0]], dest_level_positions=[[0, 0, 0, 1]],
+    src_level_positions=[1, 0, 0, 0], dest_level_positions=[0, 0, 1, 0],
+    force=torch.full((1, 1), 1.0),
+    replicate_levels=[True, True, False, True],
+)
+
+data.add_edges_by_pattern_level(
+    src_expansion_ids=[0], dest_expansion_ids=[0],
+    src_level_positions=[0, 0, 0, 0], dest_level_positions=[0, 0, 0, 1],
     force=torch.full((1, 1), 1.0),
     replicate_levels=[True, True, True, False],
 )
 
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0]], dest_level_positions=[[1, 0, 0, 1]],
+    src_level_positions=[0, 0, 0, 0], dest_level_positions=[1, 0, 0, 1],
     force=torch.full((1, 1), 1.0),
 )
 

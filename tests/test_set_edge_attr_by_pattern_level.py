@@ -53,12 +53,12 @@ def test_set_edge_attr_by_pattern_level_matches_set_edge_attr_per_expansion_by_p
 
     by_level = build_rotated_array()
     by_level.set_edge_attr_by_pattern_level(
-        "force", [0], [0], [src_levels], [dest_levels], torch.tensor([[7.]]), replicate_levels=replicate_levels,
+        "force", [src_levels], [dest_levels], torch.tensor([[7.]]), src_expansion_ids=[0], dest_expansion_ids=[0], replicate_levels=replicate_levels,
     )
 
     per_expansion = build_rotated_array()
     per_expansion.set_edge_attr_per_expansion_by_pattern(
-        "force", [0], [0], [src_position], [dest_position], torch.tensor([[7.]]), replicate_levels=replicate_levels,
+        "force", [src_position], [dest_position], torch.tensor([[7.]]), src_expansion_ids=[0], dest_expansion_ids=[0], replicate_levels=replicate_levels,
     )
 
     assert torch.any(by_level.force == 7.)
@@ -71,14 +71,28 @@ def test_set_edge_attr_by_pattern_level_several_edges():
 
     by_level = build_rotated_array()
     by_level.set_edge_attr_by_pattern_level(
-        "force", [0, 0], [0, 0], torch.tensor([[0, 0], [0, 0]]), torch.tensor([[1, 0], [0, 1]]), value,
+        "force", torch.tensor([[0, 0], [0, 0]]), torch.tensor([[1, 0], [0, 1]]), value, src_expansion_ids=[0, 0], dest_expansion_ids=[0, 0],
     )
 
     per_expansion = build_rotated_array()
-    per_expansion.set_edge_attr_per_expansion_by_pattern("force", [0, 0], [0, 0], [0, 0], [1, 5], value)
+    per_expansion.set_edge_attr_per_expansion_by_pattern("force", [0, 0], [1, 5], value, src_expansion_ids=[0, 0], dest_expansion_ids=[0, 0])
 
     assert sorted(set(by_level.force.view(-1).tolist())) == [5., 6.]
     assert torch.equal(by_level.force, per_expansion.force)
+
+
+@pytest.mark.parametrize("expansion_ids", [0, [0]])
+def test_set_edge_attr_by_pattern_level_accepts_a_single_edge_flat(expansion_ids):
+
+    flat = build_rotated_array()
+    flat.set_edge_attr_by_pattern_level(
+        "force", [2, 3], [2, 4], torch.tensor([[7.]]), src_expansion_ids=expansion_ids, dest_expansion_ids=expansion_ids,
+    )
+
+    nested = build_rotated_array()
+    nested.set_edge_attr_by_pattern_level("force", [[2, 3]], [[2, 4]], torch.tensor([[7.]]))
+
+    assert torch.equal(flat.force, nested.force)
 
 
 def test_set_edge_attr_by_pattern_level_at_a_merged_copy():
@@ -88,18 +102,17 @@ def test_set_edge_attr_by_pattern_level_at_a_merged_copy():
     # a step along the array, given on the mirrored side: its start, [0, 1], is merged into [0, 0], from where the step
     # to [1, 1] would cross the mirror plane instead
     with pytest.raises(ValueError, match="an end of it was merged into another copy"):
-        data.set_edge_attr_by_pattern_level("force", [0], [0], [[0, 1]], [[1, 1]], torch.tensor([[3.]]))
+        data.set_edge_attr_by_pattern_level("force", [[0, 1]], [[1, 1]], torch.tensor([[3.]]), src_expansion_ids=[0], dest_expansion_ids=[0])
 
     assert torch.equal(data.force, torch.ones_like(data.force))
 
     # given on the side that was not merged, the same step sets the whole chain, on both sides
-    data.set_edge_attr_by_pattern_level("force", [0], [0], [[0, 0]], [[1, 0]], torch.tensor([[3.]]))
+    data.set_edge_attr_by_pattern_level("force", [[0, 0]], [[1, 0]], torch.tensor([[3.]]), src_expansion_ids=[0], dest_expansion_ids=[0])
 
     assert torch.equal(data.force, torch.full_like(data.force, 3.))
 
 
 @pytest.mark.parametrize("src_expansion_ids, dest_expansion_ids, src_levels, dest_levels, value, message", [
-    ([0, 0], [0], [[0, 0]], [[1, 0]], torch.ones(1, 1), "src_expansion_ids and dest_expansion_ids must have one entry per edge, got 2 and 1"),
     ([0], [0], [[0]], [[1, 0]], torch.ones(1, 1), r"src_level_positions must have shape \[1, 2\]"),
     ([0], [0], [[0, 0]], [[0, 12]], torch.ones(1, 1), r"level 1 has 12 positions \(0 to 11\), got 12"),
     ([3], [0], [[0, 0]], [[1, 0]], torch.ones(1, 1), r"No expansion found with id\(s\) \[3\]"),
@@ -112,9 +125,23 @@ def test_set_edge_attr_by_pattern_level_rejects_invalid_input(src_expansion_ids,
     force_before = data.force.clone()
 
     with pytest.raises(ValueError, match=message):
-        data.set_edge_attr_by_pattern_level("force", src_expansion_ids, dest_expansion_ids, src_levels, dest_levels, value)
+        data.set_edge_attr_by_pattern_level("force", src_levels, dest_levels, value, src_expansion_ids=src_expansion_ids, dest_expansion_ids=dest_expansion_ids)
 
     # the failed call left the attribute unchanged
+    assert torch.equal(data.force, force_before)
+
+
+def test_set_edge_attr_by_pattern_level_rejects_expansion_ids_of_the_wrong_length():
+
+    data = build_rotated_array()
+    force_before = data.force.clone()
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.set_edge_attr_by_pattern_level("force", [[0, 0]], [[1, 0]], torch.ones(1, 1), src_expansion_ids=[0, 0], dest_expansion_ids=[0])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.set_edge_attr_by_pattern_level("force", [[0, 0], [1, 0]], [[1, 0], [2, 0]], torch.ones(2, 1), src_expansion_ids=0)
+
     assert torch.equal(data.force, force_before)
 
 
@@ -128,7 +155,7 @@ def test_set_edge_attr__level_without_pattern():
     data.add_edges(edge_indices=torch.tensor([[0], [1]]), force=torch.tensor([[1.]]))
 
     with pytest.raises(ValueError, match="No pattern is registered"):
-        data.set_edge_attr_by_pattern_level("force", [0], [0], [[0]], [[1]], torch.tensor([[2.]]))
+        data.set_edge_attr_by_pattern_level("force", [[0]], [[1]], torch.tensor([[2.]]), src_expansion_ids=[0], dest_expansion_ids=[0])
 
 
 def test_set_edge_attr_by_pattern_level_without_edges():
@@ -136,6 +163,6 @@ def test_set_edge_attr_by_pattern_level_without_edges():
     data = build_rotated_array()
     force_before = data.force.clone()
 
-    data.set_edge_attr_by_pattern_level("force", [], [], [], [], torch.empty((0, 1)))
+    data.set_edge_attr_by_pattern_level("force", [], [], torch.empty((0, 1)), src_expansion_ids=[], dest_expansion_ids=[])
 
     assert torch.equal(data.force, force_before)
