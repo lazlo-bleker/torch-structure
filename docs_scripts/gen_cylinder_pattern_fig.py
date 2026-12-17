@@ -209,21 +209,21 @@ def save_figure(name, num_old=0, before=None, seed_node=None, seed_edge=None):
 # translation, and along both at once, with the edges added before lighter
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[0, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[0, 1],
 )
 save_figure("cylinder_pattern", num_old=0, seed_node=0, seed_edge=(0, 4))
 
 num_old = int(data.directed_mask.sum())
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 0]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 0],
 )
 save_figure("cylinder_pattern_translational_edge", num_old, seed_edge=(0, 1))
 
 num_old = int(data.directed_mask.sum())
 data.add_edges_by_pattern_level(
     src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0]], dest_level_positions=[[1, 1]],
+    src_level_positions=[0, 0], dest_level_positions=[1, 1],
 )
 save_figure("cylinder_pattern_diagonal_edge", num_old, seed_edge=(0, 5))
 
@@ -231,7 +231,7 @@ save_figure("cylinder_pattern_diagonal_edge", num_old, seed_edge=(0, 5))
 # nodes and the edges at them darker
 before = data.coords.clone()
 data.set_node_attr_by_pattern_level(
-    "coords", expansion_ids=[0], level_positions=[[1, 0]],
+    "coords", expansion_ids=[0], level_positions=[1, 0],
     value=torch.tensor([[1.2, 0.0, 1.0]]), replicate_levels=[False, True],
 )
 save_figure("cylinder_pattern_moved_ring", before=before, seed_node=1)

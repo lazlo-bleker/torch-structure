@@ -71,6 +71,21 @@ def test_add_edges_by_pattern_level_several_edges_and_replicate_levels():
     assert undirected_edges(data) == [(0, 1), (0, 5), (1, 2), (1, 6), (2, 3), (2, 7), (3, 4), (3, 8), (4, 9)]
 
 
+@pytest.mark.parametrize("expansion_ids", [0, [0]])
+def test_add_edges_by_pattern_level_accepts_a_single_edge_flat(expansion_ids):
+
+    flat = build_rotated_array()
+    flat.add_edges_by_pattern_level(
+        [2, 3], [3, 4], src_expansion_ids=expansion_ids, dest_expansion_ids=expansion_ids, force=torch.tensor([[1.]]),
+    )
+
+    nested = build_rotated_array()
+    nested.add_edges_by_pattern_level([[2, 3]], [[3, 4]], force=torch.tensor([[1.]]))
+
+    assert torch.equal(flat.edge_index, nested.edge_index)
+    assert torch.equal(flat.force, nested.force)
+
+
 def test_add_edges_by_pattern_level_validates_replicate_levels():
 
     data = build_rotated_array()
@@ -145,14 +160,12 @@ def test_add_edges_by_pattern_level_accepts_a_merged_end_that_keeps_the_edge():
 
 @pytest.mark.parametrize("src_expansion_ids, dest_expansion_ids, src_level_positions, dest_level_positions, message", [
     ([0], [0], [[0]], [[1, 0]], r"src_level_positions must have shape \[1, 2\]"),
-    ([0], [0], [0, 0], [[1, 0]], r"src_level_positions must have shape \[1, 2\]"),
-    ([0], [0], [[0, 0], [1, 0]], [[1, 0]], r"src_level_positions must have shape \[1, 2\]"),
+    ([0], [0], [[0, 0], [1, 0]], [[1, 0]], r"dest_level_positions must have shape \[2, 2\]"),
     ([0], [0], [[0, 0]], [[1, 0, 0]], r"dest_level_positions must have shape \[1, 2\]"),
     ([0, 0], [0, 0], [[0, 0], [1]], [[1, 0], [2, 0]], "all of the same length"),
     ([0], [0], [[0., 0.]], [[1, 0]], "must hold integers"),
     ([0], [0], [[5, 0]], [[1, 0]], r"level 0 has 5 positions \(0 to 4\), got 5"),
     ([0], [0], [[0, 0]], [[0, -1]], r"level 1 has 12 positions \(0 to 11\), got -1"),
-    ([0, 0], [0], [[0, 0]], [[1, 0]], "must have one entry per edge, got 2 and 1"),
     ([3], [0], [[0, 0]], [[1, 0]], r"No expansion found with id\(s\) \[3\]"),
 ])
 def test_add_edges_by_pattern_level_rejects_invalid_input(src_expansion_ids, dest_expansion_ids, src_level_positions, dest_level_positions, message):
@@ -167,6 +180,19 @@ def test_add_edges_by_pattern_level_rejects_invalid_input(src_expansion_ids, des
         )
 
     # the failed call left the graph unchanged
+    assert data.num_edges == 0
+
+
+def test_add_edges_by_pattern_level_rejects_expansion_ids_of_the_wrong_length():
+
+    data = build_rotated_array()
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.add_edges_by_pattern_level([[0, 0]], [[1, 0]], src_expansion_ids=[0, 0], dest_expansion_ids=[0], force=torch.ones(1, 1))
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.add_edges_by_pattern_level([[0, 0], [1, 0]], [[1, 0], [2, 0]], src_expansion_ids=0, force=torch.ones(2, 1))
+
     assert data.num_edges == 0
 
 
