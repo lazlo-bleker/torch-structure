@@ -46,34 +46,34 @@ data.add_edges_by_pattern_level(
 )
 
 data.set_node_attr_by_pattern_level(
-    "is_support", expansion_ids=[0], level_positions=[[0, 0, 0, 0, 0, 0]], value=torch.tensor([[True]]), replicate_levels=[False, False, False, True, False, True]
+    "is_support", expansion_ids=[0], level_positions=[0, 0, 0, 0, 0, 0], value=torch.tensor([[True]]), replicate_levels=[False, False, False, True, False, True]
 )
 
 data.set_node_attr_by_pattern_level(
-    "is_support", expansion_ids=[0], level_positions=[[0, 0, 1, 0, n_x-1, 0]], value=torch.tensor([[True]]), replicate_levels=[False, False, False, True, False, True]
+    "is_support", expansion_ids=[0], level_positions=[0, 0, 1, 0, n_x-1, 0], value=torch.tensor([[True]]), replicate_levels=[False, False, False, True, False, True]
 )
 
 data.set_edge_attr_by_pattern_level(
     "force_density", src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0, 0, 0]], dest_level_positions=[[1, 0, 0, 0, 0, 0]],
+    src_level_positions=[0, 0, 0, 0, 0, 0], dest_level_positions=[1, 0, 0, 0, 0, 0],
     value=torch.tensor([[-10.0]]), replicate_levels=[True, False, True, True, True, True]
 )
 
 data.set_edge_attr_by_pattern_level(
     "force_density", src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0, 0, 0]], dest_level_positions=[[0, 1, 0, 0, 0, 0]],
+    src_level_positions=[0, 0, 0, 0, 0, 0], dest_level_positions=[0, 1, 0, 0, 0, 0],
     value=torch.tensor([[-10.0]]), replicate_levels=[False, True, True, True, True, True]
 )
 
 data.set_edge_attr_by_pattern_level(
     "force_density", src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 0, 0, 0]], dest_level_positions=[[1, 0, 0, 0, 0, 0]],
+    src_level_positions=[0, 0, 0, 0, 0, 0], dest_level_positions=[1, 0, 0, 0, 0, 0],
     value=torch.tensor([[-60.0]]), replicate_levels=[True, False, True, False, True, False]
 )
 
 data.set_edge_attr_by_pattern_level(
     "force_density", src_expansion_ids=[0], dest_expansion_ids=[0],
-    src_level_positions=[[0, 0, 0, 1, 0, n_y-1]], dest_level_positions=[[1, 0, 0, 1, 0, n_y-1]],
+    src_level_positions=[0, 0, 0, 1, 0, n_y-1], dest_level_positions=[1, 0, 0, 1, 0, n_y-1],
     value=torch.tensor([[-60.0]]), replicate_levels=[True, False, True, False, True, False]
 )
 

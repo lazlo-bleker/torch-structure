@@ -64,31 +64,64 @@ def test_add_edges_per_expansion_without_pattern():
 
 
 @pytest.mark.parametrize("method", ["add_edges_per_expansion", "add_edges_per_expansion_by_pattern"])
+@pytest.mark.parametrize("src_positions, dest_positions, explicit_src, explicit_dest", [
+    (0, 1, [0], [1]),
+    (torch.tensor([[0], [1]]), [1, 3], [0, 1], [1, 3]),
+])
+def test_add_edges_per_expansion_accepts_short_forms(method, src_positions, dest_positions, explicit_src, explicit_dest):
+
+    num_edges = len(explicit_src)
+    force = torch.ones(num_edges, 1)
+
+    by_short = build_structure()
+    getattr(by_short, method)(src_positions, dest_positions, force=force)
+
+    by_explicit = build_structure()
+    getattr(by_explicit, method)(
+        explicit_src, explicit_dest, src_expansion_ids=[0] * num_edges, dest_expansion_ids=[0] * num_edges, force=force,
+    )
+
+    assert torch.equal(by_short.edge_index, by_explicit.edge_index)
+
+
+@pytest.mark.parametrize("method", ["add_edges_per_expansion", "add_edges_per_expansion_by_pattern"])
 def test_add_edges_per_expansion_invalid_input(method):
 
     data = build_structure()
 
     # expansion 5 does not exist
     with pytest.raises(ValueError, match="No node found"):
-        getattr(data, method)([5], [0], [0], [0])
+        getattr(data, method)([0], [0], src_expansion_ids=[5], dest_expansion_ids=[0])
 
     # position 4 does not exist in a 4-fold pattern
     with pytest.raises(ValueError, match="No node found"):
-        getattr(data, method)([0], [1], [0], [4])
+        getattr(data, method)([0], [4], src_expansion_ids=[0], dest_expansion_ids=[1])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)([0, 1], [1, 2, 3])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)(0, [1, 2])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)([0], [1, 2])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        getattr(data, method)([0, 1], [1, 2], src_expansion_ids=0)
 
     # a pattern is registered, but no node belongs to an expansion
     data = build_structure(nodes_by_pattern=False)
     data.add_nodes(coords=torch.tensor([[0., 0., 0.], [1., 0., 0.]]))
 
     with pytest.raises(ValueError, match="No node found"):
-        getattr(data, method)([0], [0], [0], [1])
+        getattr(data, method)([0], [1], src_expansion_ids=[0], dest_expansion_ids=[0])
 
     # no pattern registered
     data = build_structure(with_pattern=False, nodes_by_pattern=False)
     data.add_nodes(coords=torch.tensor([[0., 0., 0.], [1., 0., 0.]]))
 
     with pytest.raises(AttributeError):
-        getattr(data, method)([0], [0], [0], [1])
+        getattr(data, method)([0], [1], src_expansion_ids=[0], dest_expansion_ids=[0])
 
 
 def build_mirrored_arrays():

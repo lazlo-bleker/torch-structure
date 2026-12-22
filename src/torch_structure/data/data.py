@@ -1086,56 +1086,59 @@ class StructData(TSMixin, pyg.data.Data):
         lookup[hole_row[resolved], hole_position[resolved]] = lookup[hole_row[resolved], twin_position[resolved]]
         return lookup, rows
 
-    def _node_indices_from_expansion(self, ends):
-        # ends holds (expansion ids, expansion positions) for every end of an edge, or for the nodes; one lookup serves all of
-        # them. Returns the node indices of every end
-        ends = [
-            (torch.as_tensor(ids, dtype=torch.long), torch.as_tensor(positions, dtype=torch.long)) for ids, positions in ends
+    @staticmethod
+    def _stack_node_information(node_information):
+        node_information = [
+            (torch.zeros_like(torch.as_tensor(positions, dtype=torch.long)) if ids is None else ids, positions)
+            for ids, positions in node_information
         ]
-        lookup, rows = self._build_expansion_lookup(torch.cat([ids.reshape(-1) for ids, _ in ends]))
+        values = torch.stack([torch.as_tensor(v, dtype=torch.long).reshape(-1) for node in node_information for v in node])
+        return list(zip(values[0::2], values[1::2]))
 
-        indices_per_end = []
-        for (ids, positions), end_rows in zip(ends, rows.split([ids.numel() for ids, _ in ends])):
-            end_rows = end_rows.view(ids.shape)
+    def _node_indices_from_expansion(self, node_information):
+        node_information = self._stack_node_information(node_information)
+        lookup, rows = self._build_expansion_lookup(torch.cat([ids for ids, _ in node_information]))
+
+        indices_per_node = []
+        for (ids, positions), node_rows in zip(node_information, rows.split([ids.numel() for ids, _ in node_information])):
             in_bounds = (ids >= 0) & (positions >= 0) & (positions < lookup.shape[1])
             indices = torch.full_like(ids, -1)
-            indices[in_bounds] = lookup[end_rows[in_bounds], positions[in_bounds]]
+            indices[in_bounds] = lookup[node_rows[in_bounds], positions[in_bounds]]
             if torch.any(indices == -1):
                 bad = torch.where(indices == -1)[0].tolist()
                 raise ValueError(f"No node found for (expansion_id, expansion_position) pairs at query index {bad}.")
-            indices_per_end.append(indices)
+            indices_per_node.append(indices)
 
-        return indices_per_end
+        return indices_per_node
 
 
-    def _node_indices_from_expansion_by_pattern(self, ends, replicate_levels, outside_hint, target):
-        # _node_indices_from_expansion for the ends of edges, or for nodes, passed on to target, which replicates over their
-        # one pattern: an end given at a merged copy is refused if target would act on other copies from the node it
-        # was merged into
-        indices = self._node_indices_from_expansion(ends)
+    def _node_indices_from_expansion_by_pattern(self, node_information, replicate_levels, outside_hint, target):
+        node_information = self._stack_node_information(node_information)
+        indices = self._node_indices_from_expansion(node_information)
 
         pattern_id = self._single_pattern(*indices, outside_hint=outside_hint)
         if pattern_id is not None:
-            positions = [torch.as_tensor(positions, dtype=torch.long).view(-1) for _, positions in ends]
+            positions = [positions for _, positions in node_information]
             self._check_merged_ends(positions, indices, pattern_id, replicate_levels, target)
 
         return indices
 
 
-    def add_edges_per_expansion(self, src_expansion_ids, dest_expansion_ids, src_expansion_positions, dest_expansion_positions, **kwargs):
+    def add_edges_per_expansion(self, src_expansion_positions, dest_expansion_positions, src_expansion_ids = None, dest_expansion_ids = None, **kwargs):
         """
         Resolves ``(expansion_id, expansion_position)`` pairs to node indices, then calls
         ``add_edges``.
 
         Args:
-            src_expansion_ids (list[int]): expansion id for each new edge's source.
-            dest_expansion_ids (list[int]): expansion id for each new edge's destination.
-            src_expansion_positions (list[int]): position in the expansion for each new edge's source.
-            dest_expansion_positions (list[int]): position in the expansion for each new edge's destination.
+            src_expansion_positions (int or list[int]): position in the expansion for each new edge's source.
+            dest_expansion_positions (int or list[int]): position in the expansion for each new edge's destination.
+            src_expansion_ids (int or list[int], optional): expansion id for each new edge's source. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each new edge's destination. Defaults to None, which means expansion 0 for every edge.
             **kwargs (dict[str, torch.Tensor]): see ``add_edges``.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per edge.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
             ValueError: any error raised by ``add_edges`` for the resolved edge indices.
         """
@@ -1147,21 +1150,22 @@ class StructData(TSMixin, pyg.data.Data):
         self.add_edges(edge_indices=edge_indices, **kwargs)
 
 
-    def add_edges_per_expansion_by_pattern(self, src_expansion_ids, dest_expansion_ids, src_expansion_positions, dest_expansion_positions, replicate_levels = None, **kwargs):
+    def add_edges_per_expansion_by_pattern(self, src_expansion_positions, dest_expansion_positions, src_expansion_ids = None, dest_expansion_ids = None, replicate_levels = None, **kwargs):
         """
         Resolves ``(expansion_id, expansion_position)`` pairs to node indices, then calls
         ``add_edges_by_pattern``.
 
         Args:
-            src_expansion_ids (list[int]): expansion id for each new edge's source.
-            dest_expansion_ids (list[int]): expansion id for each new edge's destination.
-            src_expansion_positions (list[int]): position in the expansion for each new edge's source.
-            dest_expansion_positions (list[int]): position in the expansion for each new edge's destination.
+            src_expansion_positions (int or list[int]): position in the expansion for each new edge's source.
+            dest_expansion_positions (int or list[int]): position in the expansion for each new edge's destination.
+            src_expansion_ids (int or list[int], optional): expansion id for each new edge's source. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each new edge's destination. Defaults to None, which means expansion 0 for every edge.
             replicate_levels (list[bool], optional): see ``add_edges_by_pattern``.
             **kwargs (dict[str, torch.Tensor]): see ``add_edges_by_pattern``.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per edge.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
             ValueError: if an end of an edge is a copy that was merged into another one, by
                 ``add_nodes_by_pattern`` or ``merge``, and ``add_edges_by_pattern``, which reads the
@@ -1189,18 +1193,13 @@ class StructData(TSMixin, pyg.data.Data):
 
     def _expansion_positions_from_levels(self, arg_name, level_positions, level_sizes, num_rows, pattern_name):
         # the level positions are the digits of the expansion position, innermost level first
-        try:
-            level_positions = torch.as_tensor(level_positions)
-        except (ValueError, TypeError):
-            raise ValueError(f"{arg_name} must have one row of level positions per expansion id, all of the same length.") from None
-
         if level_positions.is_floating_point() or level_positions.is_complex() or level_positions.dtype == torch.bool:
             raise ValueError(f"{arg_name} must hold integers, got {level_positions.dtype}.")
 
         num_levels = len(level_sizes)
         if level_positions.shape != (num_rows, num_levels):
             raise ValueError(
-                f"{arg_name} must have shape [{num_rows}, {num_levels}]: one row per expansion id, with one position per "
+                f"{arg_name} must have shape [{num_rows}, {num_levels}]: one row per edge or node, with one position per "
                 f"level of pattern '{pattern_name}' (level sizes {level_sizes}, innermost first), got shape "
                 f"{list(level_positions.shape)}."
             )
@@ -1273,22 +1272,25 @@ class StructData(TSMixin, pyg.data.Data):
         )
 
 
-    def _expansion_positions_by_level(self, ends):
-        # ends holds, for every end of an edge or for the nodes, (name of its expansion ids, expansion ids, name of its level
-        # positions, level positions). The expansions must exist and belong to one pattern, whose level sizes turn each
-        # end's level positions into expansion positions. Returns (expansion ids, expansion positions) for every end
+    @staticmethod
+    def _level_rows(arg_name, level_positions):
+        try:
+            level_positions = torch.as_tensor(level_positions)
+        except (ValueError, TypeError):
+            raise ValueError(f"{arg_name} must have one row of level positions per edge or node, all of the same length.") from None
+        return torch.atleast_2d(level_positions) if level_positions.numel() > 0 else level_positions
+
+
+    def _expansion_positions_by_level(self, node_information):
+        # node_information holds, for every end of an edge or for the nodes, (expansion ids, name of its level positions,
+        # level positions). The expansions must exist and belong to one pattern, whose level sizes turn each entry's level
+        # positions into expansion positions. Returns the expansion positions of every entry
         self._require_pattern()
 
-        expansion_ids = [torch.as_tensor(ids, dtype=torch.long).view(-1) for _, ids, _, _ in ends]
-        if len({ids.shape[0] for ids in expansion_ids}) > 1:
-            raise ValueError(
-                f"{' and '.join(name for name, _, _, _ in ends)} must have one entry per edge, got "
-                f"{' and '.join(str(ids.shape[0]) for ids in expansion_ids)}."
-            )
-
-        num_rows = expansion_ids[0].shape[0]
+        node_information = [(ids, level_name, self._level_rows(level_name, levels)) for ids, level_name, levels in node_information]
+        num_rows = len(node_information[0][2])
         if num_rows == 0:
-            return [(ids, ids.clone()) for ids in expansion_ids]
+            return [torch.zeros(0, dtype=torch.long) for _ in node_information]
 
         # the pattern of every expansion, taken from its nodes; the level sizes depend on it
         expansion_id = self.expansion_id.view(-1)
@@ -1297,7 +1299,9 @@ class StructData(TSMixin, pyg.data.Data):
         expansion_pattern = torch.full((num_expansions,), -1, dtype=torch.long)
         expansion_pattern[expansion_id[tracked]] = self.pattern_id.view(-1)[tracked]
 
-        all_expansion_ids = torch.cat(expansion_ids)
+        all_expansion_ids = torch.cat([
+            torch.as_tensor(0 if ids is None else ids, dtype=torch.long).reshape(-1) for ids, _, _ in node_information
+        ])
         known = (all_expansion_ids >= 0) & (all_expansion_ids < num_expansions)
         pattern_ids = torch.full_like(all_expansion_ids, -1)
         pattern_ids[known] = expansion_pattern[all_expansion_ids[known]]
@@ -1309,12 +1313,12 @@ class StructData(TSMixin, pyg.data.Data):
         pattern_name = self._pattern_names()[pattern_id]
 
         return [
-            (ids, self._expansion_positions_from_levels(level_name, levels, level_sizes, num_rows, pattern_name))
-            for ids, (_, _, level_name, levels) in zip(expansion_ids, ends)
+            self._expansion_positions_from_levels(level_name, levels, level_sizes, num_rows, pattern_name)
+            for _, level_name, levels in node_information
         ]
 
 
-    def add_edges_by_pattern_level(self, src_expansion_ids, dest_expansion_ids, src_level_positions, dest_level_positions, replicate_levels = None, **kwargs):
+    def add_edges_by_pattern_level(self, src_level_positions, dest_level_positions, src_expansion_ids = None, dest_expansion_ids = None, replicate_levels = None, **kwargs):
         """
         Resolves each new edge's two endpoints, given by expansion id and one position per pattern
         level, to expansion positions, then calls ``add_edges_per_expansion_by_pattern``. The level
@@ -1326,20 +1330,19 @@ class StructData(TSMixin, pyg.data.Data):
         ``merge``, address the node it was merged into.
 
         Args:
-            src_expansion_ids (list[int]): expansion id for each new edge's source.
-            dest_expansion_ids (list[int]): expansion id for each new edge's destination.
-            src_level_positions (list[list[int]] | torch.Tensor): for each new edge's source, its
-                position on every level of the pattern, innermost first. Shape [E, L] for E new
-                edges and a pattern with L levels; the position on a level must be smaller than
-                the size of that level.
-            dest_level_positions (list[list[int]] | torch.Tensor): the same for each new edge's
-                destination.
+            src_level_positions (list[int] | list[list[int]] | torch.Tensor): for each new edge's
+                source, its position on every level of the pattern, innermost first. Shape [E, L] for
+                E new edges and a pattern with L levels, or [L] for a single edge.
+            dest_level_positions (list[int] | list[list[int]] | torch.Tensor): the same for each new
+                edge's destination.
+            src_expansion_ids (int or list[int], optional): expansion id for each new edge's source. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each new edge's destination. Defaults to None, which means expansion 0 for every edge.
             replicate_levels (list[bool], optional): see ``add_edges_by_pattern``.
             **kwargs (dict[str, torch.Tensor]): see ``add_edges_by_pattern``.
 
         Raises:
             ValueError: if no pattern is registered.
-            ValueError: if ``src_expansion_ids`` and ``dest_expansion_ids`` do not have the same length.
+            RuntimeError: if ``src_expansion_ids`` or ``dest_expansion_ids`` is given and does not have one entry per edge.
             ValueError: if an expansion id does not match any expansion.
             ValueError: if the given expansions belong to more than one registered pattern.
             ValueError: if ``src_level_positions`` or ``dest_level_positions`` does not hold
@@ -1352,13 +1355,13 @@ class StructData(TSMixin, pyg.data.Data):
                 that was merged into another one, from whose node ``add_edges_by_pattern`` would
                 copy a different edge.
         """
-        (src_expansion_ids, src_positions), (dest_expansion_ids, dest_positions) = self._expansion_positions_by_level([
-            ("src_expansion_ids", src_expansion_ids, "src_level_positions", src_level_positions),
-            ("dest_expansion_ids", dest_expansion_ids, "dest_level_positions", dest_level_positions),
+        src_positions, dest_positions = self._expansion_positions_by_level([
+            (src_expansion_ids, "src_level_positions", src_level_positions),
+            (dest_expansion_ids, "dest_level_positions", dest_level_positions),
         ])
 
         self.add_edges_per_expansion_by_pattern(
-            src_expansion_ids, dest_expansion_ids, src_positions, dest_positions, replicate_levels=replicate_levels, **kwargs
+            src_positions, dest_positions, src_expansion_ids, dest_expansion_ids, replicate_levels=replicate_levels, **kwargs
         )
 
 
@@ -2533,21 +2536,22 @@ class StructData(TSMixin, pyg.data.Data):
 
         self.set_node_attr(attr, mask, value)
 
-    def set_node_attr_per_expansion(self, attr: str, expansion_ids: list, expansion_positions: list, value: torch.Tensor):
+    def set_node_attr_per_expansion(self, attr: str, expansion_positions: list, value: torch.Tensor, expansion_ids = None):
         """
         Resolves ``(expansion_id, expansion_position)`` pairs to node indices, then calls
         ``set_node_attr``.
 
         Args:
             attr (str): name of the registered node attribute to set.
-            expansion_ids (list[int]): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``.
-            expansion_positions (list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
-            value (torch.Tensor): one row per entry in ``expansion_ids``/``expansion_positions``.
+            expansion_positions (int or list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
+            value (torch.Tensor): one row per node.
+            expansion_ids (int or list[int], optional): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every node.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per node.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
-            ValueError: if ``value`` does not have one row per entry in ``expansion_ids``/``expansion_positions``.
+            ValueError: if ``value`` does not have one row per node.
             ValueError: any error raised by ``set_node_attr`` for the resolved nodes.
         """
         (indices,) = self._node_indices_from_expansion([(expansion_ids, expansion_positions)])
@@ -2556,27 +2560,28 @@ class StructData(TSMixin, pyg.data.Data):
         self.set_node_attr(attr, mask, value)
 
 
-    def set_node_attr_per_expansion_by_pattern(self, attr: str, expansion_ids: list, expansion_positions: list, value: torch.Tensor, replicate_levels = None):
+    def set_node_attr_per_expansion_by_pattern(self, attr: str, expansion_positions: list, value: torch.Tensor, expansion_ids = None, replicate_levels = None):
         """
         Resolves ``(expansion_id, expansion_position)`` pairs to node indices, then calls
         ``set_node_attr_by_pattern``.
 
         Args:
             attr (str): name of the registered node attribute to set.
-            expansion_ids (list[int]): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``.
-            expansion_positions (list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
-            value (torch.Tensor): one row per entry in ``expansion_ids``/``expansion_positions``.
+            expansion_positions (int or list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
+            value (torch.Tensor): one row per node.
+            expansion_ids (int or list[int], optional): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every node.
             replicate_levels (list[bool], optional): see ``set_node_attr_by_pattern``.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per node.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
             ValueError: if a position is a copy that was merged into another one, by
                 ``add_nodes_by_pattern`` or ``merge``, whose position differs on a level that
                 ``replicate_levels`` freezes, so that ``set_node_attr_by_pattern``, which reads the
                 node it was merged into, would update other copies. Give such a node at a copy that
                 was not merged.
-            ValueError: if ``value`` does not have one row per entry in ``expansion_ids``/``expansion_positions``.
+            ValueError: if ``value`` does not have one row per node.
             ValueError: any error raised by ``set_node_attr_by_pattern`` for the resolved nodes.
         """
         (indices,) = self._node_indices_from_expansion_by_pattern(
@@ -2588,7 +2593,7 @@ class StructData(TSMixin, pyg.data.Data):
         self.set_node_attr_by_pattern(attr, mask, value, replicate_levels)
 
 
-    def set_node_attr_by_pattern_level(self, attr: str, expansion_ids: list, level_positions, value: torch.Tensor, replicate_levels = None):
+    def set_node_attr_by_pattern_level(self, attr: str, level_positions, value: torch.Tensor, expansion_ids = None, replicate_levels = None):
         """
         Resolves each node, given by expansion id and one position per pattern level, to its expansion
         position, then calls ``set_node_attr_per_expansion_by_pattern``. The level positions of a node
@@ -2598,32 +2603,29 @@ class StructData(TSMixin, pyg.data.Data):
 
         Args:
             attr (str): name of the registered node attribute to set.
-            expansion_ids (list[int]): expansion id for each row of ``value``.
-            level_positions (list[list[int]] | torch.Tensor): for each row of ``value``, the node's
-                position on every level of the pattern, innermost first. Shape [N, L] for N rows
-                and a pattern with L levels; the position on a level must be smaller than the size
-                of that level.
-            value (torch.Tensor): one row per entry in ``expansion_ids``.
+            level_positions (list[int] | list[list[int]] | torch.Tensor): for each row of ``value``,
+                the node's position on every level of the pattern, innermost first. Shape [N, L] for
+                N rows and a pattern with L levels, or [L] for a single row.
+            value (torch.Tensor): one row per node.
+            expansion_ids (int or list[int], optional): expansion id for each row of ``value``. Defaults to None, which means expansion 0 for every node.
             replicate_levels (list[bool], optional): see ``set_node_attr_by_pattern``.
 
         Raises:
             ValueError: if no pattern is registered.
+            RuntimeError: if ``expansion_ids`` is given and does not have one entry per node.
             ValueError: if an expansion id does not match any expansion.
             ValueError: if the given expansions belong to more than one registered pattern.
             ValueError: if ``level_positions`` does not hold integers, or does not have one row per
-                expansion id with one position per level of the pattern.
+                node with one position per level of the pattern.
             ValueError: if a level position is negative or not smaller than the size of its level.
             ValueError: any error raised by ``set_node_attr_per_expansion_by_pattern`` for the resolved
                 expansion positions, e.g. if a level position matches no node, if ``value`` does not have
-                one row per entry in ``expansion_ids``, or if a level position addresses a copy that was
-                merged into another one whose position differs on a level that ``replicate_levels``
-                freezes.
+                one row per node, or if a level position addresses a copy that was merged into another
+                one whose position differs on a level that ``replicate_levels`` freezes.
         """
-        ((expansion_ids, positions),) = self._expansion_positions_by_level([
-            ("expansion_ids", expansion_ids, "level_positions", level_positions),
-        ])
+        (positions,) = self._expansion_positions_by_level([(expansion_ids, "level_positions", level_positions)])
 
-        self.set_node_attr_per_expansion_by_pattern(attr, expansion_ids, positions, value, replicate_levels=replicate_levels)
+        self.set_node_attr_per_expansion_by_pattern(attr, positions, value, expansion_ids, replicate_levels=replicate_levels)
 
     def _edge_indices_for_pairs(self, src_indices: torch.Tensor, dest_indices: torch.Tensor):
         all_keys = self.edge_index[0] * self.num_nodes + self.edge_index[1]
@@ -2641,24 +2643,25 @@ class StructData(TSMixin, pyg.data.Data):
 
         return sort_idx[pos]
 
-    def set_edge_attr_per_expansion(self, attr: str, src_expansion_ids: list, dest_expansion_ids: list, src_expansion_positions: list, dest_expansion_positions: list, value: torch.Tensor):
+    def set_edge_attr_per_expansion(self, attr: str, src_expansion_positions: list, dest_expansion_positions: list, value: torch.Tensor, src_expansion_ids = None, dest_expansion_ids = None):
         """
         Resolves the ``(expansion_id, expansion_position)`` pairs of each edge's endpoints to edge
         indices, then calls ``set_edge_attr``.
 
         Args:
             attr (str): name of the registered edge attribute to set.
-            src_expansion_ids (list[int]): expansion id for each edge's source as given by ``add_nodes_by_pattern``.
-            dest_expansion_ids (list[int]): expansion id for each edge's destination as given by ``add_nodes_by_pattern``.
-            src_expansion_positions (list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
-            dest_expansion_positions (list[int]): position in the expansion for each edge's destination as given by ``add_nodes_by_pattern``.
-            value (torch.Tensor): one row per entry in ``src_expansion_ids``/``dest_expansion_ids``.
+            src_expansion_positions (int or list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
+            dest_expansion_positions (int or list[int]): position in the expansion for each edge's destination as given by ``add_nodes_by_pattern``.
+            value (torch.Tensor): one row per edge.
+            src_expansion_ids (int or list[int], optional): expansion id for each edge's source as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each edge's destination as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every edge.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per edge.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
             ValueError: if no edge exists between a resolved source/destination node pair.
-            ValueError: if ``value`` does not have one row per entry in ``src_expansion_ids``/``dest_expansion_ids``.
+            ValueError: if ``value`` does not have one row per edge.
             ValueError: any error raised by ``set_edge_attr`` for the resolved edges.
         """
         src_indices, dest_indices = self._node_indices_from_expansion(
@@ -2670,29 +2673,30 @@ class StructData(TSMixin, pyg.data.Data):
         self.set_edge_attr(attr, mask, value)
 
 
-    def set_edge_attr_per_expansion_by_pattern(self, attr: str, src_expansion_ids: list, dest_expansion_ids: list, src_expansion_positions: list, dest_expansion_positions: list, value: torch.Tensor, replicate_levels = None):
+    def set_edge_attr_per_expansion_by_pattern(self, attr: str, src_expansion_positions: list, dest_expansion_positions: list, value: torch.Tensor, src_expansion_ids = None, dest_expansion_ids = None, replicate_levels = None):
         """
         Resolves the ``(expansion_id, expansion_position)`` pairs of each edge's endpoints to edge
         indices, then calls ``set_edge_attr_by_pattern``.
 
         Args:
             attr (str): name of the registered edge attribute to set.
-            src_expansion_ids (list[int]): expansion id for each edge's source as given by ``add_nodes_by_pattern``.
-            dest_expansion_ids (list[int]): expansion id for each edge's destination as given by ``add_nodes_by_pattern``.
-            src_expansion_positions (list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
-            dest_expansion_positions (list[int]): position in the expansion for each edge's destination as given by ``add_nodes_by_pattern``.
-            value (torch.Tensor): one row per entry in ``src_expansion_ids``/``dest_expansion_ids``.
+            src_expansion_positions (int or list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
+            dest_expansion_positions (int or list[int]): position in the expansion for each edge's destination as given by ``add_nodes_by_pattern``.
+            value (torch.Tensor): one row per edge.
+            src_expansion_ids (int or list[int], optional): expansion id for each edge's source as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each edge's destination as given by ``add_nodes_by_pattern``. Defaults to None, which means expansion 0 for every edge.
             replicate_levels (list[bool], optional): see ``set_edge_attr_by_pattern``.
 
         Raises:
             AttributeError: if no pattern is registered.
+            RuntimeError: if the positions and the given ids do not all have one entry per edge.
             ValueError: if an ``(expansion_id, expansion_position)`` pair does not match any node.
             ValueError: if an end of an edge is a copy that was merged into another one, by
                 ``add_nodes_by_pattern`` or ``merge``, and ``set_edge_attr_by_pattern``, which reads
                 the edge from the node it was merged into, would set a different edge family. Give
                 such an edge at a copy whose ends were not merged.
             ValueError: if no edge exists between a resolved source/destination node pair.
-            ValueError: if ``value`` does not have one row per entry in ``src_expansion_ids``/``dest_expansion_ids``.
+            ValueError: if ``value`` does not have one row per edge.
             ValueError: any error raised by ``set_edge_attr_by_pattern`` for the resolved edges.
         """
         src_indices, dest_indices = self._node_indices_from_expansion_by_pattern(
@@ -2705,7 +2709,7 @@ class StructData(TSMixin, pyg.data.Data):
         self.set_edge_attr_by_pattern(attr, mask, value, replicate_levels)
 
 
-    def set_edge_attr_by_pattern_level(self, attr: str, src_expansion_ids: list, dest_expansion_ids: list, src_level_positions, dest_level_positions, value: torch.Tensor, replicate_levels = None):
+    def set_edge_attr_by_pattern_level(self, attr: str, src_level_positions, dest_level_positions, value: torch.Tensor, src_expansion_ids = None, dest_expansion_ids = None, replicate_levels = None):
         """
         Resolves each edge's two endpoints, given by expansion id and one position per pattern level,
         to expansion positions, then calls ``set_edge_attr_per_expansion_by_pattern``. The level positions
@@ -2715,20 +2719,20 @@ class StructData(TSMixin, pyg.data.Data):
 
         Args:
             attr (str): name of the registered edge attribute to set.
-            src_expansion_ids (list[int]): expansion id for each edge's source.
-            dest_expansion_ids (list[int]): expansion id for each edge's destination.
-            src_level_positions (list[list[int]] | torch.Tensor): for each edge's source, its
-                position on every level of the pattern, innermost first. Shape [E, L] for E edges
-                and a pattern with L levels; the position on a level must be smaller than the size
-                of that level.
-            dest_level_positions (list[list[int]] | torch.Tensor): the same for each edge's
-                destination.
-            value (torch.Tensor): one row per entry in ``src_expansion_ids``/``dest_expansion_ids``.
+            src_level_positions (list[int] | list[list[int]] | torch.Tensor): for each edge's source,
+                its position on every level of the pattern, innermost first. Shape [E, L] for E edges
+                and a pattern with L levels, or [L] for a single edge; the position on a level must be
+                smaller than the size of that level.
+            dest_level_positions (list[int] | list[list[int]] | torch.Tensor): the same for each
+                edge's destination.
+            value (torch.Tensor): one row per edge.
+            src_expansion_ids (int or list[int], optional): expansion id for each edge's source. Defaults to None, which means expansion 0 for every edge.
+            dest_expansion_ids (int or list[int], optional): expansion id for each edge's destination. Defaults to None, which means expansion 0 for every edge.
             replicate_levels (list[bool], optional): see ``set_edge_attr_by_pattern``.
 
         Raises:
             ValueError: if no pattern is registered.
-            ValueError: if ``src_expansion_ids`` and ``dest_expansion_ids`` do not have the same length.
+            RuntimeError: if ``src_expansion_ids`` or ``dest_expansion_ids`` is given and does not have one entry per edge.
             ValueError: if an expansion id does not match any expansion.
             ValueError: if the given expansions belong to more than one registered pattern.
             ValueError: if ``src_level_positions`` or ``dest_level_positions`` does not hold
@@ -2741,13 +2745,13 @@ class StructData(TSMixin, pyg.data.Data):
                 edge is a copy that was merged into another one, from whose node
                 ``set_edge_attr_by_pattern`` would set a different edge family.
         """
-        (src_expansion_ids, src_positions), (dest_expansion_ids, dest_positions) = self._expansion_positions_by_level([
-            ("src_expansion_ids", src_expansion_ids, "src_level_positions", src_level_positions),
-            ("dest_expansion_ids", dest_expansion_ids, "dest_level_positions", dest_level_positions),
+        src_positions, dest_positions = self._expansion_positions_by_level([
+            (src_expansion_ids, "src_level_positions", src_level_positions),
+            (dest_expansion_ids, "dest_level_positions", dest_level_positions),
         ])
 
         self.set_edge_attr_per_expansion_by_pattern(
-            attr, src_expansion_ids, dest_expansion_ids, src_positions, dest_positions, value, replicate_levels=replicate_levels
+            attr, src_positions, dest_positions, value, src_expansion_ids, dest_expansion_ids, replicate_levels=replicate_levels
         )
 
 

@@ -44,10 +44,10 @@ def test_set_node_attr_by_pattern_level_matches_set_node_attr_per_expansion_by_p
 
     # level positions [2, 3]: the third node of the array in the fourth rotated copy, expansion position 2 + 5 * 3
     by_level = build_rotated_array()
-    by_level.set_node_attr_by_pattern_level(attr, [0], [[2, 3]], value, replicate_levels=replicate_levels)
+    by_level.set_node_attr_by_pattern_level(attr, [[2, 3]], value, expansion_ids=[0], replicate_levels=replicate_levels)
 
     per_expansion = build_rotated_array()
-    per_expansion.set_node_attr_per_expansion_by_pattern(attr, [0], [17], value, replicate_levels=replicate_levels)
+    per_expansion.set_node_attr_per_expansion_by_pattern(attr, [17], value, expansion_ids=[0], replicate_levels=replicate_levels)
 
     assert torch.equal(getattr(by_level, attr), getattr(per_expansion, attr))
 
@@ -57,12 +57,26 @@ def test_set_node_attr_by_pattern_level_several_rows():
     value = torch.tensor([[0., 0., -1.], [0., 0., -2.]])
 
     by_level = build_rotated_array()
-    by_level.set_node_attr_by_pattern_level("load", [0, 1], torch.tensor([[0, 0], [4, 11]]), value)
+    by_level.set_node_attr_by_pattern_level("load", torch.tensor([[0, 0], [4, 11]]), value, expansion_ids=[0, 1])
 
     per_expansion = build_rotated_array()
-    per_expansion.set_node_attr_per_expansion_by_pattern("load", [0, 1], [0, 4 + 5 * 11], value)
+    per_expansion.set_node_attr_per_expansion_by_pattern("load", [0, 4 + 5 * 11], value, expansion_ids=[0, 1])
 
     assert torch.equal(by_level.load, per_expansion.load)
+
+
+@pytest.mark.parametrize("expansion_ids", [0, [0]])
+def test_set_node_attr_by_pattern_level_accepts_a_single_row_flat(expansion_ids):
+
+    value = torch.tensor([[0., 0., -1.]])
+
+    flat = build_rotated_array()
+    flat.set_node_attr_by_pattern_level("load", [2, 3], value, expansion_ids=expansion_ids)
+
+    nested = build_rotated_array()
+    nested.set_node_attr_by_pattern_level("load", [[2, 3]], value)
+
+    assert torch.equal(flat.load, nested.load)
 
 
 def test_set_node_attr_by_pattern_level_at_a_merged_copy():
@@ -70,13 +84,13 @@ def test_set_node_attr_by_pattern_level_at_a_merged_copy():
     data = build_mirrored_array()
 
     # [0, 1] was merged into [0, 0]; with every level replicated, it reaches the whole expansion
-    data.set_node_attr_by_pattern_level("load", [0], [[0, 1]], torch.tensor([[0., 0., -5.]]))
+    data.set_node_attr_by_pattern_level("load", [[0, 1]], torch.tensor([[0., 0., -5.]]), expansion_ids=[0])
     assert torch.equal(data.load, torch.tensor([[0., 0., -5.]]).expand(data.num_nodes, 3))
 
     # with the mirror frozen, [0, 1] means the mirrored side, but its node sits at [0, 0], on the original side
     with pytest.raises(ValueError, match="differs on a level that replicate_levels freezes"):
         data.set_node_attr_by_pattern_level(
-            "load", [0], [[0, 1]], torch.tensor([[0., 0., -1.]]), replicate_levels=[True, False],
+            "load", [[0, 1]], torch.tensor([[0., 0., -1.]]), expansion_ids=[0], replicate_levels=[True, False],
         )
 
     # the failed call left the attribute unchanged
@@ -85,7 +99,6 @@ def test_set_node_attr_by_pattern_level_at_a_merged_copy():
 
 @pytest.mark.parametrize("expansion_ids, level_positions, value, message", [
     ([0], [[0]], torch.zeros(1, 3), r"level_positions must have shape \[1, 2\]"),
-    ([0], [0, 0], torch.zeros(1, 3), r"level_positions must have shape \[1, 2\]"),
     ([0, 0], [[0, 0], [1]], torch.zeros(2, 3), "all of the same length"),
     ([0], [[0., 0.]], torch.zeros(1, 3), "must hold integers"),
     ([0], [[5, 0]], torch.zeros(1, 3), r"level 0 has 5 positions \(0 to 4\), got 5"),
@@ -98,9 +111,22 @@ def test_set_node_attr_by_pattern_level_rejects_invalid_input(expansion_ids, lev
     data = build_rotated_array()
 
     with pytest.raises(ValueError, match=message):
-        data.set_node_attr_by_pattern_level("load", expansion_ids, level_positions, value)
+        data.set_node_attr_by_pattern_level("load", level_positions, value, expansion_ids=expansion_ids)
 
     # the failed call left the attribute unchanged
+    assert torch.equal(data.load, torch.zeros(data.num_nodes, 3))
+
+
+def test_set_node_attr_by_pattern_level_rejects_expansion_ids_of_the_wrong_length():
+
+    data = build_rotated_array()
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.set_node_attr_by_pattern_level("load", [[0, 0]], torch.zeros(1, 3), expansion_ids=[0, 0])
+
+    with pytest.raises(RuntimeError, match="equal size"):
+        data.set_node_attr_by_pattern_level("load", [[0, 0], [1, 0]], torch.zeros(2, 3), expansion_ids=0)
+
     assert torch.equal(data.load, torch.zeros(data.num_nodes, 3))
 
 
@@ -117,7 +143,7 @@ def test_set_node_attr_by_pattern_level_rejects_expansions_of_several_patterns()
     data.add_nodes_by_pattern(pattern="mirror", coords=torch.tensor([[3., 1., 0.]]))
 
     with pytest.raises(ValueError, match="several registered patterns"):
-        data.set_node_attr_by_pattern_level("load", [0, 1], [[0], [0]], torch.zeros(2, 3))
+        data.set_node_attr_by_pattern_level("load", [[0], [0]], torch.zeros(2, 3), expansion_ids=[0, 1])
 
 
 def test_set_node_attr_by_pattern_level_without_pattern():
@@ -126,12 +152,12 @@ def test_set_node_attr_by_pattern_level_without_pattern():
     data.add_nodes(load=torch.zeros(2, 3))
 
     with pytest.raises(ValueError, match="No pattern is registered"):
-        data.set_node_attr_by_pattern_level("load", [0], [[0]], torch.ones(1, 3))
+        data.set_node_attr_by_pattern_level("load", [[0]], torch.ones(1, 3), expansion_ids=[0])
 
 
 def test_set_node_attr_by_pattern_level_without_rows():
 
     data = build_rotated_array()
-    data.set_node_attr_by_pattern_level("load", [], [], torch.empty((0, 3)))
+    data.set_node_attr_by_pattern_level("load", [], torch.empty((0, 3)), expansion_ids=[])
 
     assert torch.equal(data.load, torch.zeros(data.num_nodes, 3))
