@@ -63,35 +63,24 @@ class NetworkArchBridge:
         group non-trail edges for downstream optimization.
         """
         node_attrs = {
-            "coords": torch.empty((0, 3), dtype=torch.float),
-            "load": torch.empty((0, 3), dtype=torch.float),
-            "support_xyz": torch.empty((0, 3), dtype=torch.bool),
-            "is_origin_node": torch.empty((0, 1), dtype=torch.bool),
-            "sequence": torch.empty((0, 1), dtype=torch.long),
-            "target_coords": torch.empty((0, 3), dtype=torch.float),
-            "bridge_side": torch.empty((0, 1), dtype=torch.long),
-        }
-        edge_attrs = {
-            "force": torch.empty((0, 1), dtype=torch.float),
-            "length": torch.empty((0, 1), dtype=torch.float),
-            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
-            "force_sign": torch.empty((0, 1), dtype=torch.float),
-            "optim_group": torch.empty((0, 1), dtype=torch.long),
-            "cable": torch.empty((0, 1), dtype=torch.bool),
-        }
-        default_attrs = {
-            "force": torch.tensor([torch.nan]),
-            "length": torch.tensor([torch.nan]),
             "coords": torch.full((3,), torch.nan),
             "load": torch.zeros(3, dtype=torch.float),
             "support_xyz": torch.zeros(3, dtype=torch.bool),
             "is_origin_node": torch.tensor(0, dtype=torch.bool),
-            "optim_group": torch.tensor(-1, dtype=torch.long),
+            "sequence": torch.empty((0, 1), dtype=torch.long),
             "target_coords": torch.full((3,), torch.nan),
+            "bridge_side": torch.empty((0, 1), dtype=torch.long),
+        }
+        edge_attrs = {
+            "force": torch.tensor([torch.nan]),
+            "length": torch.tensor([torch.nan]),
+            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
+            "force_sign": torch.empty((0, 1), dtype=torch.float),
+            "optim_group": torch.tensor(-1, dtype=torch.long),
             "cable": torch.tensor(False, dtype=torch.bool),
         }
         self.graph = StructData(
-            node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs
+            node_attrs=node_attrs, edge_attrs=edge_attrs
         )
 
         # Deck

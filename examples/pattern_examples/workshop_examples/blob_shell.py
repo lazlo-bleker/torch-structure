@@ -7,18 +7,14 @@ import matplotlib.pyplot as plt
 node_attrs = {
     "coords": torch.empty((0, 3), dtype=torch.float),
     "is_support": torch.empty((0, 1), dtype=torch.bool),
-    "load": torch.empty((0, 3), dtype=torch.float),
+    "load": torch.tensor([0.0, 0.0, -.1], dtype=torch.float),
 }
 edge_attrs = {
     "force_density": torch.empty((0, 1), dtype=torch.float)
 }
 
 
-default_attrs = {
-    "load": torch.tensor([0.0, 0.0, -.1], dtype=torch.float)
-}
-
-data = ts.data.StructData(node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs)
+data = ts.data.StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
 
 n = 3
 n_y = 6

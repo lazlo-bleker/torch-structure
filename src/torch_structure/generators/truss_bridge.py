@@ -24,19 +24,10 @@ class TrussBridgeGenerator(BaseGenerator):
         self.analysis = analysis
 
         self.node_attrs = {
-            "coords": torch.empty((0, 3), dtype=torch.float),
-            "load": torch.empty((0, 3), dtype=torch.float),
-            "support_xyz": torch.empty((0, 3), dtype=torch.bool),
-            "sequence": torch.empty((0, 1), dtype=torch.long),
-            "is_deck_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_left_side_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_right_side_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_center_node": torch.empty((0, 1), dtype=torch.bool),
-        }
-        self.default_attrs = {
             "coords": torch.full((3,), torch.nan),
             "load": torch.zeros(3, dtype=torch.float),
             "support_xyz": torch.zeros(3, dtype=torch.bool),
+            "sequence": torch.empty((0, 1), dtype=torch.long),
             "is_deck_node": torch.tensor(0, dtype=torch.bool),
             "is_left_side_node": torch.tensor(0, dtype=torch.bool),
             "is_right_side_node": torch.tensor(0, dtype=torch.bool),
@@ -186,7 +177,6 @@ class TrussBridgeGenerator(BaseGenerator):
         # Initialize data object
         data = StructData(
             node_attrs=self.node_attrs,
-            default_attrs=self.default_attrs,
         )
 
         # Global parameters

@@ -24,16 +24,10 @@ class CableNetGenerator(BaseGenerator):
             "pattern_coords": torch.empty((0, 2), dtype=torch.float),
             "is_support": torch.empty((0, 1), dtype=torch.bool),
             "is_boundary": torch.empty((0, 1), dtype=torch.bool),
-            "z_coord": torch.empty((0, 1), dtype=torch.float),
+            "z_coord": torch.tensor(0.0),
         }
         self.edge_attrs = {
             "is_boundary_edge": torch.empty((0, 1), dtype=torch.bool),
-            "is_diagonal_edge": torch.empty((0, 1), dtype=torch.bool),
-            "is_opening_edge": torch.empty((0, 1), dtype=torch.bool),
-            "ring": torch.empty((0, 1), dtype=torch.int),
-        }
-        self.default_attrs = {
-            "z_coord": torch.tensor(0.0),
             "is_diagonal_edge": torch.tensor(False),
             "is_opening_edge": torch.tensor(False),
             "ring": torch.tensor(torch.nan),
@@ -223,7 +217,6 @@ class CableNetGenerator(BaseGenerator):
         graph = StructData(
             node_attrs=self.node_attrs,
             edge_attrs=self.edge_attrs,
-            default_attrs=self.default_attrs,
         )
 
         if rectangle:

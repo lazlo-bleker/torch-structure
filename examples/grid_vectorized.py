@@ -5,12 +5,11 @@ import matplotlib.pyplot as plt
 
 node_attrs = {
     "coords": torch.empty((0, 3), dtype=torch.float),
-    "load": torch.empty((0, 3), dtype=torch.float),
+    "load": 10 * torch.ones(3, dtype=torch.float),
 }
-edge_attrs = {"force": torch.empty((0), dtype=torch.long)}
-default_attrs = {"load": 10 * torch.ones(3, dtype=torch.float)}
+edge_attrs = {"force": torch.empty((0), dtype=torch.float)}
 data = StructData(
-    node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs
+    node_attrs=node_attrs, edge_attrs=edge_attrs
 )
 
 def f(u_ind, v_ind):

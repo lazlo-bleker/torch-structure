@@ -11,26 +11,19 @@ import matplotlib.pyplot as plt
 # ------------------------------------
 node_attrs = {
     "coords": torch.empty((0, 3), dtype=torch.float),
-    "load": torch.empty((0, 3), dtype=torch.float),
-    "is_support": torch.empty((0, 1), dtype=torch.bool),  # translations restrained (a pin)
-    "support_rxyz": torch.empty((0, 3), dtype=torch.bool),  # rotations restrained per axis
+    "load": torch.zeros(3),
+    "is_support": torch.tensor(False),  # translations restrained (a pin)
+    "support_rxyz": torch.zeros(3, dtype=torch.bool),  # rotations restrained per axis
 }
 edge_attrs = {
-    "E": torch.empty((0, 1), dtype=torch.float),
+    "E": torch.tensor([210e9]),  # steel
     "A": torch.empty((0, 1), dtype=torch.float),
     "Iy": torch.empty((0, 1), dtype=torch.float),
     "Iz": torch.empty((0, 1), dtype=torch.float),
     "J": torch.empty((0, 1), dtype=torch.float),
-    "release": torch.empty((0, 6), dtype=torch.bool),  # [rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]
+    "release": torch.zeros(6, dtype=torch.bool),  # [rx_i, ry_i, rz_i, rx_j, ry_j, rz_j]
 }
-default_attrs = {
-    "load": torch.zeros(3),
-    "is_support": torch.tensor(False),
-    "support_rxyz": torch.zeros(3, dtype=torch.bool),
-    "E": torch.tensor([210e9]),  # steel
-    "release": torch.zeros(6, dtype=torch.bool),
-}
-data = ts.data.StructData(node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs)
+data = ts.data.StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
 
 # ---------------------------------------
 # 2. Nodes: two bays of 6 m, 4 m high, 5 m deep

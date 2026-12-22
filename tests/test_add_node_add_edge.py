@@ -10,11 +10,10 @@ def build_structure():
         "is_support": torch.empty((0, 1), dtype=torch.bool),
     }
     edge_attrs = {
-        "force": torch.empty((0, 1), dtype=torch.float),
+        "force": torch.tensor([-1.0]),
     }
-    default_attrs = {"force": torch.tensor([-1.0])}
 
-    return StructData(node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs)
+    return StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
 
 
 def test_add_node():
@@ -91,8 +90,8 @@ def test_add_node_invalid_input():
     with pytest.raises(ValueError, match="exceeds the 8-byte limit"):
         data.add_node("too_long_name", coords=[1., 0., 0.])
 
-    with pytest.raises(ValueError, match="Unexpected node attributes"):
-        data.add_node("B", cords=[1., 0., 0.])
+    with pytest.raises(ValueError, match="already used by the graph"):
+        data.add_node("B", edge_index=[1, 0])
 
 
 def test_add_edge():
@@ -127,8 +126,8 @@ def test_add_edge_invalid_input():
     with pytest.raises(ValueError, match="already exist"):
         data.add_edge("B", "A")
 
-    with pytest.raises(ValueError, match="Unexpected edge attributes"):
-        data.add_edge("A", "C", forse=1.0)
+    with pytest.raises(ValueError, match="already a node attribute"):
+        data.add_edge("A", "C", coords=1.0)
 
 
 def test_add_edge_with_ambiguous_name():

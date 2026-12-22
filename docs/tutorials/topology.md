@@ -9,16 +9,14 @@ TorchStructure's topology functions all follow the same template. First, we will
 
 ## A simple chain
 
-We start by creating an empty `StructData` graph. Node and edge attributes are registered as dictionaries of empty tensors, where the tensor shape defines the attribute's dimension. In this example, nodes carry 3D coordinates and edges have a material id.
+We start by creating an empty `StructData` graph. Node and edge attributes do not have to be declared. An attribute is registered the first time values are given for it, and takes their dtype and shape. Optionally, an attribute can be declared when creating the graph, to give it a default value or a fixed dtype. In this example, nodes carry 3D coordinates and edges have a material id.
 
 ```python
 import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-edge_attrs = {"material_id": torch.empty((0,1), dtype=torch.long)}
-data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
+data = StructData()
 ```
 Values for node and edge attributes are also assigned via dictionaries, with attribute names as keys and either tensors or callables as values. The details of how the callables work are explained below. For now, it suffices to understand that node coordinates are computed by callable `compute_coordinates` that takes unit coordinates in x-direction as an input and maps them to a parabolic arch. A uniform edge material id is set directly with a tensor.
 
@@ -51,16 +49,14 @@ plt.show()
 
 ## A grid 
 
-A grid has `N = n × m` nodes and `E = n(m-1) + m(n-1)` edges. We register the same attributes as before and create an empty `StructData` object.
+A grid has `N = n × m` nodes and `E = n(m-1) + m(n-1)` edges. We again create an empty `StructData` object.
 
 ```python
 import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-edge_attrs = {"material_id": torch.empty((0, 1), dtype=torch.long)}
-data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
+data = StructData()
 ```
 
 In a similar fashion as before, node coordinates are set with a callable that uses both `x_unit_coord` and `y_unit_coord`, mapping the unit square to a tonne (barrel vault) shape: arched along `x` with a shallow curve, and straight along `y`. Edge attributes are again a constant tensor.
@@ -100,23 +96,19 @@ All topology functions ([`add_chain`][torch_structure.data.data.StructData.add_c
 
 Their input consists of `node_attrs` and `edge_attrs` as arguments for the graph's attributes as well as some integers to specify the topology's resolution. The amount of these integers corresponds to their shape parameters. E.g. a grid is determined by two, an isosceles triangle by one shape parameter.
 
-The dictionary keys have to be any of the attributes specified when the graph is created. Attributes that are not in `node_attrs` or `edge_attrs` but were registered in the graph at creation, will be filled with default values or, if none were specified, with zeros. 
+The dictionary keys are attribute names. A key the graph does not have yet registers a new attribute, which is zero for the nodes or edges that already exist. Existing attributes that are not in `node_attrs` or `edge_attrs` will be filled with their default values or, if none were declared, with zeros. 
 
-The dictionary values are either a tensor or a callable that returns a tensor. In both cases the resulting tensor must have shape `[N, *]` for node attributes or `[E, *]` for edge attributes, where the trailing dimensions match those registered on the `StructData` object for the same attribute. For a tensor as a dictionary value, a shape of `[1, *]` is also accepted and broadcast uniformly over all nodes or edges.
+The dictionary values are either a tensor or a callable that returns a tensor. In both cases the resulting tensor must have shape `[N, *]` for node attributes or `[E, *]` for edge attributes, where the trailing dimensions match those of the attribute if the graph already has it. For a tensor as a dictionary value, a shape of `[1, *]` is also accepted and broadcast uniformly over all nodes or edges.
 
 ### How callables work
 
 When a dictionary value is a callable, `torch-structure` resolves its inputs by name. It inspects the callable's parameter names and passes the matching tensors as arguments. Two sources are available:
 
 - **Default attributes**: each topology function pre-computes a set of suitable attributes (node indices, unit coordinates, boundary flags, etc.) that can be used directly as callable inputs. See the API reference for the full list per function.
-- **Previously defined attributes**: any attribute already set earlier in the *same* dictionary is also available as a callable input. This allows attributes to be built up step by step — for example, registering `height` first and then passing it into the callable that computes `coords`:
+- **Previously defined attributes**: any attribute already set earlier in the *same* dictionary is also available as a callable input. This allows attributes to be built up step by step — for example, computing `height` first and then passing it into the callable that computes `coords`:
 
     ```python
-    node_attrs = {
-        "height": torch.empty((0, 1), dtype=torch.float),
-        "coords": torch.empty((0, 3), dtype=torch.float),
-    }
-    data = StructData(node_attrs=node_attrs)
+    data = StructData()
 
     def get_height(x_unit_coord):
         return 3 * x_unit_coord * (1 - x_unit_coord)

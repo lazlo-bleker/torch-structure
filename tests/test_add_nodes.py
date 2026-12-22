@@ -153,8 +153,8 @@ def test_add_nodes_rejects_pattern_bookkeeping():
 
     data = StructData(node_attrs=node_attrs)
 
-    # without a registered pattern the bookkeeping attributes do not exist
-    with pytest.raises(ValueError, match="Unexpected node attributes"):
+    # the bookkeeping names are rejected even before a pattern is registered
+    with pytest.raises(ValueError, match="pattern bookkeeping"):
         data.add_nodes(coords=torch.tensor([[0., 0., 5.]]), expansion_id=torch.tensor([[0]]))
 
     data.add_patterns({"rot4": data.create_rotational_pattern(4)})

@@ -49,29 +49,21 @@ class NerviDome:
         """Build the radial trails and diagonal ring deviations into ``self.graph`` (not yet form-found)."""
         # Initialize data object
         node_attrs = {
-            "coords": torch.empty((0, 3), dtype=torch.float),
-            "load": torch.empty((0, 3), dtype=torch.float),
-            "support_xyz": torch.empty((0, 3), dtype=torch.bool),
-            "is_origin_node": torch.empty((0, 1), dtype=torch.bool),
-            "sequence": torch.empty((0, 1), dtype=torch.long),
-        }
-        edge_attrs = {
-            "force": torch.empty((0, 1), dtype=torch.float),
-            "length": torch.empty((0, 1), dtype=torch.float),
-            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
-            "force_sign": torch.empty((0, 1), dtype=torch.float),
-            "source_sequence": torch.empty((0, 1), dtype=torch.long),
-        }
-        default_attrs = {
-            "force": torch.tensor([torch.nan]),
-            "length": torch.tensor([torch.nan]),
             "coords": torch.full((3,), torch.nan),
             "load": torch.zeros(3, dtype=torch.float),
             "support_xyz": torch.zeros(3, dtype=torch.bool),
             "is_origin_node": torch.tensor(0, dtype=torch.bool),
+            "sequence": torch.empty((0, 1), dtype=torch.long),
+        }
+        edge_attrs = {
+            "force": torch.tensor([torch.nan]),
+            "length": torch.tensor([torch.nan]),
+            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
+            "force_sign": torch.empty((0, 1), dtype=torch.float),
+            "source_sequence": torch.empty((0, 1), dtype=torch.long),
         }
         self.graph = StructData(
-            node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs
+            node_attrs=node_attrs, edge_attrs=edge_attrs
         )
 
         # Create topology diagram

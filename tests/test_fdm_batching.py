@@ -9,18 +9,14 @@ def build_net(n, force_density=5.0, dtype=torch.float32):
     # a square cable net of n x n nodes, supported along its boundary, with raised corners
     node_attrs = {
         "coords": torch.empty((0, 3), dtype=dtype),
-        "load": torch.empty((0, 3), dtype=dtype),
+        "load": torch.tensor([0.0, 0.5, -1.0], dtype=dtype),
         "is_support": torch.empty((0, 1), dtype=torch.bool),
     }
     edge_attrs = {
-        "force_density": torch.empty((0, 1), dtype=dtype),
+        "force_density": torch.tensor([force_density], dtype=dtype),
         "force": torch.empty((0, 1), dtype=dtype),
     }
-    default_attrs = {
-        "load": torch.tensor([0.0, 0.5, -1.0], dtype=dtype),
-        "force_density": torch.tensor([force_density], dtype=dtype),
-    }
-    data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs)
+    data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
 
     def coords(x_unit_coord, y_unit_coord, is_corner):
         return torch.cat([n * x_unit_coord, n * y_unit_coord, is_corner.to(dtype)], dim=1)

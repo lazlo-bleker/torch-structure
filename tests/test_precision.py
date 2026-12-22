@@ -25,12 +25,11 @@ def build_cable(height):
         "is_support": torch.empty((0, 1), dtype=torch.bool),
     }
     edge_attrs = {
-        "force_density": torch.empty((0, 1), dtype=torch.float),
+        "force_density": torch.tensor([1.0]),
         "force": torch.empty((0, 1), dtype=torch.float),
     }
-    default_attrs = {"force_density": torch.tensor([1.0])}
 
-    data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs)
+    data = StructData(node_attrs=node_attrs, edge_attrs=edge_attrs)
     data.add_node("left", coords=[0., 0., 0.], is_support=True)
     data.add_node("right", coords=[3., 0., 0.], is_support=True)
     data.add_node("a", coords=[1., 0., 0.], load=[0., 0., -height])

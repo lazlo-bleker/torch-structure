@@ -8,15 +8,14 @@ TorchStructure's patterns all work in similar ways. First, we will start with a 
 
 ## A rotational pattern
 
-We start by creating an empty `StructData` graph whose nodes carry 3D coordinates.
+We start by creating an empty `StructData` graph.
 
 ```python
 import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-data = StructData(node_attrs=node_attrs)
+data = StructData()
 ```
 
 Next, we create a 6-fold rotational pattern and register it on the graph under the name `"rotation"`. By default, it rotates about the z-axis through the origin. Adding a single node (the seed) with `add_nodes_by_pattern` then also adds its five rotated copies.
@@ -70,15 +69,14 @@ data.set_node_attr("coords", mask=mask, value=torch.tensor([[1.6, 0.0, 0.0]]))
 
 ## A translational pattern
 
-We again start with an empty `StructData` graph whose nodes carry 3D coordinates.
+We again start with an empty `StructData` graph.
 
 ```python
 import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-data = StructData(node_attrs=node_attrs)
+data = StructData()
 ```
 
 Next, we create a translational pattern with 4 positions and register it on the graph under the name `"translation"`. By default, each position is shifted by (1, 0, 0) from the previous one. Adding a single node (the seed) with `add_nodes_by_pattern` then also adds its three shifted copies, which gives an array of 4 nodes. We again add an edge from the first node to the second.
@@ -126,8 +124,7 @@ import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-data = StructData(node_attrs=node_attrs)
+data = StructData()
 
 translation = data.create_translational_pattern(4, direction=torch.tensor([1.0, 0.0, 0.0]))
 rotation = data.create_rotational_pattern(6)
@@ -208,8 +205,7 @@ import torch
 from torch_structure.data.data import StructData
 import matplotlib.pyplot as plt
 
-node_attrs = {"coords": torch.empty((0, 3), dtype=torch.float)}
-data = StructData(node_attrs=node_attrs)
+data = StructData()
 
 translation = data.create_translational_pattern(4, direction=torch.tensor([0.0, 0.0, 1.0]))
 rotation = data.create_rotational_pattern(6)

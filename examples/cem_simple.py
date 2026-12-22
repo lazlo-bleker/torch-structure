@@ -15,30 +15,21 @@ import time
 #     V   V   V   V
 
 node_attrs = {
-    "coords": torch.empty((0, 3), dtype=torch.float),
-    "load": torch.empty((0, 3), dtype=torch.float),
-    "is_support": torch.empty((0, 1), dtype=torch.bool),
-    "is_origin_node": torch.empty((0, 1), dtype=torch.bool),
-    "sequence": torch.empty((0, 1), dtype=torch.long),
-    "constraint_plane": torch.empty((0, 6), dtype=torch.float),
-}
-edge_attrs = {
-    "force": torch.empty((0, 1), dtype=torch.float),
-    "length": torch.empty((0, 1), dtype=torch.float),
-    "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
-    "force_sign": torch.empty((0, 1), dtype=torch.float),
-}
-default_attrs = {
-    "force": torch.tensor([torch.nan]),
-    "length": torch.tensor([torch.nan]),
     "coords": torch.full((3,), torch.nan),
-    "constraint_plane": torch.full((6,), torch.nan),
     "load": torch.zeros(3, dtype=torch.float),
     "is_support": torch.tensor(False),
     "is_origin_node": torch.tensor(False),
+    "sequence": torch.empty((0, 1), dtype=torch.long),
+    "constraint_plane": torch.full((6,), torch.nan),
+}
+edge_attrs = {
+    "force": torch.tensor([torch.nan]),
+    "length": torch.tensor([torch.nan]),
+    "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
+    "force_sign": torch.empty((0, 1), dtype=torch.float),
 }
 data = ts.data.StructData(
-    node_attrs=node_attrs, edge_attrs=edge_attrs, default_attrs=default_attrs
+    node_attrs=node_attrs, edge_attrs=edge_attrs
 )
 
 trail_length = torch.tensor(1.0)

@@ -25,44 +25,27 @@ class ArchSuspensionBridgeGenerator(BaseGenerator):
         self.max_attempts = 1000
 
         self.node_attrs = {
-            "coords": torch.empty((0, 3), dtype=torch.float),
-            "load": torch.empty((0, 3), dtype=torch.float),
-            "support_xyz": torch.empty((0, 3), dtype=torch.bool),
-            "is_origin_node": torch.empty((0, 1), dtype=torch.bool),
-            "constraint_plane": torch.empty((0, 6), dtype=torch.float),
-            "sequence": torch.empty((0, 1), dtype=torch.long),
-            "deck_slope": torch.empty((0, 1), dtype=torch.float),
-            "is_deck_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_left_side_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_right_side_node": torch.empty((0, 1), dtype=torch.bool),
-            "is_center_node": torch.empty((0, 1), dtype=torch.bool),
-        }
-        self.edge_attrs = {
-            "force": torch.empty((0, 1), dtype=torch.float),
-            "length": torch.empty((0, 1), dtype=torch.float),
-            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
-            "force_sign": torch.empty((0, 1), dtype=torch.float),
-            "is_mod_v": torch.empty((0, 1), dtype=torch.bool),
-            "is_mod_h": torch.empty((0, 1), dtype=torch.bool),
-            "is_deck_trail_edge": torch.empty((0, 1), dtype=torch.bool),
-            "is_center_deviation_edge": torch.empty((0, 1), dtype=torch.bool),
-        }
-        self.default_attrs = {
-            "force": torch.tensor([torch.nan]),
-            "length": torch.tensor([torch.nan]),
             "coords": torch.full((3,), torch.nan),
             "load": torch.zeros(3, dtype=torch.float),
             "support_xyz": torch.zeros(3, dtype=torch.bool),
             "is_origin_node": torch.tensor(0, dtype=torch.bool),
             "constraint_plane": torch.full((6,), torch.nan),
-            "is_mod_v": torch.tensor(0, dtype=torch.bool),
-            "is_mod_h": torch.tensor(0, dtype=torch.bool),
-            "is_deck_trail_edge": torch.tensor(0, dtype=torch.bool),
-            "is_center_deviation_edge": torch.tensor(0, dtype=torch.bool),
+            "sequence": torch.empty((0, 1), dtype=torch.long),
+            "deck_slope": torch.empty((0, 1), dtype=torch.float),
             "is_deck_node": torch.tensor(0, dtype=torch.bool),
             "is_left_side_node": torch.tensor(0, dtype=torch.bool),
             "is_right_side_node": torch.tensor(0, dtype=torch.bool),
             "is_center_node": torch.tensor(0, dtype=torch.bool),
+        }
+        self.edge_attrs = {
+            "force": torch.tensor([torch.nan]),
+            "length": torch.tensor([torch.nan]),
+            "is_trail_edge": torch.empty((0, 1), dtype=torch.bool),
+            "force_sign": torch.empty((0, 1), dtype=torch.float),
+            "is_mod_v": torch.tensor(0, dtype=torch.bool),
+            "is_mod_h": torch.tensor(0, dtype=torch.bool),
+            "is_deck_trail_edge": torch.tensor(0, dtype=torch.bool),
+            "is_center_deviation_edge": torch.tensor(0, dtype=torch.bool),
         }
 
     def validate_input(
@@ -189,7 +172,6 @@ class ArchSuspensionBridgeGenerator(BaseGenerator):
         data = StructData(
             node_attrs=self.node_attrs,
             edge_attrs=self.edge_attrs,
-            default_attrs=self.default_attrs,
         )
 
         # Global parameters

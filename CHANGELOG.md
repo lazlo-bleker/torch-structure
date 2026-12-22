@@ -10,22 +10,30 @@ Breaking changes are marked **BREAKING**.
 
 - `rotate`, `translate`, `scale`, `skew` and `mirror` in `torch_structure.geometry` for transforming coordinates of shape `[N, 3]`, such as `data.coords`.
 - `delete_nodes` deletes nodes together with their edges. With a pattern, only the selected copies are deleted, and the rest of each expansion keeps following its pattern.
+- Node and edge attributes no longer have to be declared. An attribute that is not declared is registered the first time values are given for it, by `add_nodes`, `add_edges`, `add_node`, `add_edge`, the pattern and topology adders, or `set_node_attr`, `set_edge_attr` and their pattern variants. It takes the dtype and shape of these values, and the nodes or edges that already exist get zero. A name that another kind of attribute, the pattern bookkeeping or the graph already uses is rejected.
+- A node or edge attribute can be declared in `node_attrs` or `edge_attrs` by one row, e.g. `torch.tensor([0., 0., -1.])`, which is also its default value, or by a dtype alone, e.g. `torch.float64`, which leaves the shape to its first values.
 
 ### Changed
 
 - The package name is normalized to `torch-structure` (PEP 503). Installing and importing work as before (`pip install torch-structure`, `import torch_structure`).
 - Supported Python versions are now 3.9–3.12 (`requires-python = ">=3.9,<3.13"`).
 - Pattern functions skip copies that no longer exist instead of raising errors.
+- **BREAKING:** Values are cast to the dtype of their attribute, or to its declared dtype if it has no values yet. Before, values of a wider dtype in `add_nodes` and `add_edges` converted the whole attribute, e.g. float values turned an attribute declared as long into a float attribute, and `set_node_attr` raised an error for values of another dtype.
 
 ### Deprecated
 
 ### Removed
 
 - **BREAKING:** `add_chain` no longer provides the `v_ind` and `y_unit_coord` default attributes.
+- **BREAKING:** The `default_attrs` argument of `StructData`. Declare the default value as the attribute's row in `node_attrs` or `edge_attrs` instead, e.g. `node_attrs={"load": torch.tensor([0., 0., -1.])}`. Passing `default_attrs` raises a `TypeError`.
+
+
 
 ### Fixed
 
 - `delete_edges` deletes both rows of an edge, whichever direction is selected. Before, the other row stayed behind with a broken reverse link.
+- `StructData.from_dict` keeps the registered attributes and the number of nodes of a structure without edges.
+- Nodes or edges added without a value for an attribute that has no default get zeros of the attribute's shape. Before, a 1-D attribute became 2-D, and an attribute of shape `[N, 2, 2]` raised an error.
 
 ## [0.2.0] - 2026-10-29
 

@@ -21,8 +21,14 @@ class StructData(TSMixin, pyg.data.Data):
     direction, and ``reciprocal_edge`` maps each edge to its opposite. This
     lets edge attributes be defined once per undirected edge (via
     ``edge_attr_to_undirected``) while message passing still sees both
-    directions. Node/edge/graph attributes are declared through
-    ``node_attrs``/``edge_attrs``/``graph_attrs``, and nodes carry a
+    directions. Node/edge/graph attributes can be declared through
+    ``node_attrs``/``edge_attrs``/``graph_attrs``. A node or edge attribute is
+    declared by an empty ``[0, *]`` tensor of its dtype and shape, by one row
+    ``[*]`` that is also its default value (a scalar is one column), or by a
+    dtype alone, which leaves the shape to its first values. A node or edge
+    attribute that is not declared is registered when it is first added or
+    set. An attribute takes its dtype from its declaration, or else from its
+    first values, and later values are cast to it. Nodes carry a
     ``name`` attribute enabling NetworkX-style access via
     [nodes][torch_structure.data.data.StructData.nodes] and name-based
     editing methods such as
@@ -36,48 +42,52 @@ class StructData(TSMixin, pyg.data.Data):
                  node_attrs={},
                  edge_attrs={},
                  graph_attrs={},
-                 default_attrs={},
                  **kwargs,
     ):
-        
+
+        if "default_attrs" in kwargs:
+            raise TypeError(
+                "StructData no longer takes default_attrs. Declare the attribute in node_attrs or edge_attrs by its "
+                "default row instead, e.g. node_attrs={'load': torch.tensor([0., 0., -1.])}."
+            )
+
         if "name" in node_attrs:
-            
+
             raise ValueError(
                 "'name' is always a default node attribute key and cannot be defined as a new attribute."
-            )
-        
-        if "name" in default_attrs:
-            
-            raise ValueError(
-                "'name' is always a default node attribute key and cannot be defined as a new default attribute."
             )
 
         # "name" is already in kwargs when PyG rebuilds a saved StructData via from_dict
         if "name" not in kwargs:
-            node_attrs = {**node_attrs, "name": torch.empty(0, dtype=torch.long)}
-        default_attrs = {**default_attrs, "name": torch.tensor(0, dtype=torch.long)}
+            kwargs["name"] = torch.empty(0, dtype=torch.long)
 
-        
+        # only add metadata if edge_index is empty
+        editable = edge_index.numel() == 0 and "metadata" not in kwargs
+        plain_attrs = {} if editable else {**node_attrs, **edge_attrs}
+
         super().__init__(
             edge_index=edge_index,
             directed_mask=directed_mask,
             reciprocal_edge=reciprocal_edge,
-            **node_attrs,
-            **edge_attrs,
+            **plain_attrs,
             **graph_attrs,
             **kwargs,
         )
 
-        self.num_nodes = edge_index.max().item() + 1 if edge_index.numel() > 0 else 0
+        if "num_nodes" not in kwargs:
+            self.num_nodes = edge_index.max().item() + 1 if edge_index.numel() > 0 else 0
 
-        # only add metadata if edge_index is empty
-        if edge_index.numel() == 0:
+        if editable:
             self.metadata = {
-                "default_attrs": default_attrs,
-                "node_attr_list": [kwarg for kwarg in node_attrs.keys()],
-                "edge_attr_list": [kwarg for kwarg in edge_attrs.keys()],
-                "graph_attr_list": [kwarg for kwarg in graph_attrs.keys()],
+                "default_attrs": {"name": torch.tensor(0, dtype=torch.long)},
+                "node_attr_list": ["name"],
+                "edge_attr_list": [],
+                "graph_attr_list": list(graph_attrs),
+                "pending_node_attrs": {},
+                "pending_edge_attrs": {},
             }
+            self._declare_attrs("node", node_attrs)
+            self._declare_attrs("edge", edge_attrs)
 
     @classmethod
     def from_rhino(cls, points, lines, tolerance=1e-6):
@@ -411,11 +421,13 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             name (str): node name; must be unique and encode to at most 8 bytes (see
                 [encode][torch_structure.data.data.encode]).
-            **kwargs: registered node attribute values for the new node. Attributes omitted
-                are initialized to their default values or to zero if no default value exists.
+            **kwargs: node attribute values for the new node; a scalar of a new attribute becomes
+                one column. Attributes omitted are initialized to their default values or to zero if
+                no default value exists.
 
         Raises:
             ValueError: if a node named ``name`` already exists.
+            ValueError: any error raised by ``add_nodes``.
         """
         if self.get_node_index_from_name(name).numel() > 0:
             raise ValueError(f"Node '{name}' already exists!")
@@ -424,19 +436,81 @@ class StructData(TSMixin, pyg.data.Data):
             self.add_n_empty_nodes(1, names=[name])
             return
 
-        rows = self._as_single_rows(kwargs, self.metadata["node_attr_list"])
+        rows = self._as_single_rows(kwargs, "node")
         self.add_nodes(names=[name], **rows)
 
-    def _as_single_rows(self, kwargs, attr_list):
+    def _as_single_rows(self, kwargs, kind):
         # one node's or edge's values, e.g. scalars or [3] vectors, as [1, *] rows of each attribute;
-        # unregistered attributes are passed through so add_nodes/add_edges can reject them
+        # a new attribute takes its shape from the value, with a scalar as one column
+        attr_list, pending = self.metadata[f"{kind}_attr_list"], self._pending_attrs(kind)
         rows = {}
         for attr, value in kwargs.items():
             if attr in attr_list:
                 existing = getattr(self, attr)
                 value = torch.as_tensor(value, dtype=existing.dtype).reshape(1, *existing.shape[1:])
+            else:
+                value = torch.as_tensor(value, dtype=pending.get(attr))
+                value = value.reshape(1, 1) if value.dim() == 0 else value.unsqueeze(0)
             rows[attr] = value
         return rows
+
+    def _pending_attrs(self, kind):
+        # the dtypes of declared node or edge attributes that have no values yet; metadata saved before there were
+        # any has no entry for them
+        return self.metadata.get(f"pending_{kind}_attrs", {})
+
+    def _attr_dtype(self, attr, kind, default=None):
+        # the dtype values of an attribute are cast to: the attribute's, else its declared dtype, else default
+        if attr in self.metadata[f"{kind}_attr_list"]:
+            return getattr(self, attr).dtype
+        return self._pending_attrs(kind).get(attr, default)
+
+    def _check_new_attr(self, attr, kind):
+        a_kind = {"node": "a node", "edge": "an edge"}
+        other = "edge" if kind == "node" else "node"
+        if attr in self.metadata[f"{other}_attr_list"] or attr in self._pending_attrs(other):
+            raise ValueError(f"'{attr}' is already {a_kind[other]} attribute, so it cannot be {a_kind[kind]} attribute.")
+
+        reserved = {
+            "expansion_id", "expansion_position", "pattern_id", "pattern_matrices", "pattern_matrix_id",
+            "pattern_level", "pattern_closes", "expansion_holes", "batch", "ptr",
+        }
+        if attr in reserved or attr in self._store:
+            raise ValueError(f"'{attr}' is reserved or already used by the graph, so it cannot be {a_kind[kind]} attribute.")
+
+    def _declare_attrs(self, kind, declarations):
+        for attr, declaration in declarations.items():
+            self._check_new_attr(attr, kind)
+
+            if isinstance(declaration, torch.dtype):
+                self._pending_attrs(kind)[attr] = declaration
+                continue
+
+            declaration = torch.as_tensor(declaration)
+            if declaration.dim() > 0 and declaration.shape[0] == 0:
+                empty = declaration
+            else:
+                self.metadata["default_attrs"][attr] = declaration
+                empty = declaration.new_empty((0, *declaration.shape) if declaration.dim() > 0 else (0, 1))
+
+            self.metadata[f"{kind}_attr_list"].append(attr)
+            setattr(self, attr, empty)
+
+    def _register_attrs(self, kind, values):
+        attr_list, pending = self.metadata[f"{kind}_attr_list"], self._pending_attrs(kind)
+        new_attrs = {
+            attr: torch.as_tensor(value, dtype=pending.get(attr)) for attr, value in values.items() if attr not in attr_list
+        }
+        for attr in new_attrs:
+            self._check_new_attr(attr, kind)
+
+        num_rows = self.num_nodes if kind == "node" else self.num_edges
+        for attr, value in new_attrs.items():
+            pending.pop(attr, None)
+            attr_list.append(attr)
+            setattr(self, attr, value.new_empty((0, *value.shape[1:])))
+            if num_rows > 0:
+                setattr(self, attr, self._resolve_attr_value(attr, {}, num_rows))
 
     def _single_node_index(self, name):
         nodes = self.get_node_index_from_name(name)
@@ -489,13 +563,6 @@ class StructData(TSMixin, pyg.data.Data):
         if not kwargs:
             raise ValueError("No node attributes provided for new nodes. At least one attribute must be provided.")
 
-        # Check for unexpected attributes
-        unexpected_attrs = set(kwargs.keys()) - set(self.metadata["node_attr_list"])
-        if unexpected_attrs:
-            raise ValueError(
-                f"Unexpected node attributes: {unexpected_attrs}. Expected: {list(self.metadata['node_attr_list'])}"
-            )
-
         bookkeeping_attrs = {"expansion_id", "expansion_position", "pattern_id"} & set(kwargs.keys())
         if bookkeeping_attrs:
             raise ValueError(f"{sorted(bookkeeping_attrs)} is pattern bookkeeping and cannot be set for new nodes.")
@@ -531,23 +598,27 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             names (list[str], optional): node name for each new node. Encoded and
                 stored as the ``name`` attribute.
-            **kwargs (dict[str, torch.Tensor]): mapping of registered node attribute
-                names to tensors. The first dimension of each tensor must equal the
-                number of nodes to add. Attributes omitted from ``kwargs`` are
-                initialized to their default values or to zero if no default value
-                exists.
+            **kwargs (dict[str, torch.Tensor]): mapping of node attribute names to
+                tensors. The first dimension of each tensor must equal the number of
+                nodes to add. Values are cast to the dtype of their attribute. A new
+                attribute takes the shape of its tensor and its declared dtype, or else
+                the dtype of the tensor, and the existing nodes get zero. Attributes
+                omitted from ``kwargs`` are initialized to their default values or to
+                zero if no default value exists.
 
         Raises:
             ValueError: if no keyword arguments are provided. If you want to add nodes
                 without any attributes, use ``add_n_empty_nodes()``.
             ValueError: if the attribute tensors are empty or have different lengths.
             ValueError: if ``names`` does not have the same length as the attribute tensors.
-            ValueError: if any provided attribute name is not a registered node attribute.
             ValueError: if any provided attribute name is pattern bookkeeping
                 (``expansion_id``, ``expansion_position``, ``pattern_id``).
+            ValueError: if the name of a new attribute is taken by an edge attribute, is
+                reserved or is already used by the graph.
         """
 
         num_new_nodes = self._prepare_node_kwargs(names, kwargs)
+        self._register_attrs("node", kwargs)
         self.num_nodes += num_new_nodes
 
         # Add node attributes
@@ -592,19 +663,21 @@ class StructData(TSMixin, pyg.data.Data):
                 Nothing is merged if it is ``None``, or if the attribute is not given, or if it is
                 the default ``"coords"`` but not a transform attribute of the pattern. Defaults to
                 ``"coords"``.
-            **kwargs (dict[str, torch.Tensor]): mapping of registered node attribute
-                names to tensors. The first dimension of each tensor must equal the
-                number of seeds. Attributes omitted from ``kwargs`` are initialized to
-                their default values or to zero if no default value exists.
+            **kwargs (dict[str, torch.Tensor]): mapping of node attribute names to
+                tensors. The first dimension of each tensor must equal the number of
+                seeds. New attributes are registered as in ``add_nodes``. Attributes
+                omitted from ``kwargs`` are initialized to their default values or to
+                zero if no default value exists.
 
         Raises:
             ValueError: if ``pattern`` is not a registered pattern.
             ValueError: if no keyword arguments are provided.
             ValueError: if the attribute tensors are empty or have different lengths.
             ValueError: if ``names`` does not have the same length as the attribute tensors.
-            ValueError: if any provided attribute name is not a registered node attribute.
             ValueError: if any provided attribute name is pattern bookkeeping
                 (``expansion_id``, ``expansion_position``, ``pattern_id``).
+            ValueError: if the name of a new attribute is taken by an edge attribute, is
+                reserved or is already used by the graph.
             ValueError: if ``merge_attr`` is given, but is not a transform attribute of the
                 pattern.
             ValueError: if copies of a seed that would be merged differ in another attribute, e.g.
@@ -628,6 +701,8 @@ class StructData(TSMixin, pyg.data.Data):
                 f"merge_attr '{merge_attr}' is not a transform attribute of pattern '{pattern}' "
                 f"({transform_attrs}). Pass a transform attribute, or merge_attr=None to merge nothing."
             )
+
+        self._register_attrs("node", kwargs)
 
         num_new_nodes = num_seed_nodes * pattern_size
 
@@ -881,19 +956,12 @@ class StructData(TSMixin, pyg.data.Data):
         if torch.any(edge_indices >= self.num_nodes) or torch.any(edge_indices < 0):
             raise ValueError(f"Unexpected edge indices: {edge_indices[(edge_indices >= self.num_nodes) | (edge_indices < 0)]}, that do not correspond to existing nodes. Edge indices are expected to be between 0 and {self.num_nodes - 1}. First add respective nodes.")
 
-        # Check for unexpected attributes
-        unexpected_attrs = set(kwargs.keys()) - set(self.metadata["edge_attr_list"])
-        if unexpected_attrs:
-            raise ValueError(
-                f"Unexpected edge attributes: {unexpected_attrs}. Expected: {list(self.metadata['edge_attr_list'])}"
-            )
-
         # count the rows the way _resolve_attr_value later appends them, where a 0-dim value is one row
         num_edges = edge_indices.shape[1]
         tensors, mismatched = {}, {}
         for attr, value in kwargs.items():
             if not isinstance(value, torch.Tensor):
-                value = torch.tensor(value, dtype=getattr(self, attr).dtype)
+                value = torch.tensor(value, dtype=self._attr_dtype(attr, "edge"))
             tensors[attr] = value
 
             num_rows = value.shape[0] if value.dim() > 0 else 1
@@ -928,6 +996,8 @@ class StructData(TSMixin, pyg.data.Data):
         existing = unique_keys[torch.isin(unique_keys, self._undirected_edge_keys(self.edge_index))]
         if existing.numel() > 0:
             raise ValueError(f"Edge(s) {[divmod(key, self.num_nodes) for key in existing.tolist()]} already exist.")
+
+        self._register_attrs("edge", kwargs)
 
         num_new_edges = edge_indices.shape[1]
         
@@ -974,18 +1044,21 @@ class StructData(TSMixin, pyg.data.Data):
             edge_indices (torch.Tensor): source and destination node
                 indices for each of the ``E`` edges to add. Shape [2, E]. All indices must refer to
                 existing nodes.
-            **kwargs (dict[str, torch.Tensor]): mapping of registered edge attribute
-                names to tensors. The first dimension of each tensor must equal ``E``.
-                Attributes omitted from ``kwargs`` are initialized to their default
-                values or to zero if no default value exists.
+            **kwargs (dict[str, torch.Tensor]): mapping of edge attribute names to
+                tensors. The first dimension of each tensor must equal ``E``. Values
+                are cast to the dtype of their attribute. A new attribute takes the shape
+                of its tensor and its declared dtype, or else the dtype of the tensor,
+                and the existing edges get zero. Attributes omitted from ``kwargs`` are
+                initialized to their default values or to zero if no default value
+                exists.
 
         Raises:
             ValueError: if any index in ``edge_indices`` is out of range.
-            ValueError: if any provided attribute name is not a registered edge
-                attribute.
             ValueError: if the first dimension of an attribute tensor does not equal ``E``.
             ValueError: if an edge already exists, in either direction.
             ValueError: if an edge would be added more than once, i.e. it is given twice.
+            ValueError: if the name of a new attribute is taken by a node attribute, is
+                reserved or is already used by the graph.
         """
 
         kwargs = self._check_new_edges(edge_indices, kwargs)
@@ -1021,15 +1094,14 @@ class StructData(TSMixin, pyg.data.Data):
                 argument must match between ``add_edges_by_pattern`` and
                 ``set_edge_attr_by_pattern`` for the same edge family, since it decides which
                 edges count as copies of each other.
-            **kwargs (dict[str, torch.Tensor]): mapping of registered edge attribute
-                names to tensors. The first dimension of each tensor must equal ``E``.
-                Attributes omitted from ``kwargs`` are initialized to their default
-                values or to zero if no default value exists.
+            **kwargs (dict[str, torch.Tensor]): mapping of edge attribute names to
+                tensors. The first dimension of each tensor must equal ``E``. New
+                attributes are registered as in ``add_edges``. Attributes omitted from
+                ``kwargs`` are initialized to their default values or to zero if no
+                default value exists.
 
         Raises:
             ValueError: if any index in ``edge_indices`` is out of range.
-            ValueError: if any provided attribute name is not a registered edge
-                attribute.
             ValueError: if the first dimension of an attribute tensor does not equal ``E``.
             ValueError: if no pattern is registered.
             ValueError: if an edge connects a node outside any pattern.
@@ -1040,6 +1112,8 @@ class StructData(TSMixin, pyg.data.Data):
             ValueError: if an edge already exists, in either direction.
             ValueError: if an edge would be added more than once, i.e. it is given twice or
                 the given edges are pattern copies of each other.
+            ValueError: if the name of a new attribute is taken by a node attribute, is
+                reserved or is already used by the graph.
         """
 
         kwargs = self._check_new_edges(edge_indices, kwargs)
@@ -1442,15 +1516,16 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             src (str): name of the source node.
             dst (str): name of the destination node.
-            **kwargs: registered edge attribute values for the new edge. Attributes omitted
-                are initialized to their default values or to zero if no default value exists.
+            **kwargs: edge attribute values for the new edge; a scalar of a new attribute becomes
+                one column. Attributes omitted are initialized to their default values or to zero if
+                no default value exists.
 
         Raises:
             ValueError: if ``src`` or ``dst`` matches no node, or more than one node.
             ValueError: any error raised by ``add_edges``, e.g. if the edge already exists.
         """
         edge_index = torch.tensor([[self._single_node_index(src)], [self._single_node_index(dst)]])
-        rows = self._as_single_rows(kwargs, self.metadata["edge_attr_list"])
+        rows = self._as_single_rows(kwargs, "edge")
         self.add_edges(edge_index, **rows)
 
     @requires_metadata
@@ -1859,7 +1934,7 @@ class StructData(TSMixin, pyg.data.Data):
         self.num_nodes = int(keep.sum().item())
 
     def to_dtype(self, dtype: torch.dtype):
-        """Return a copy with every floating point attribute, and default value, converted to ``dtype``.
+        """Return a copy with every floating point attribute, default value and declared dtype converted to ``dtype``.
 
         Solvers compute in the dtype of their inputs, so this sets the precision of everything
         computed from the structure, e.g. ``data.to_dtype(torch.float64)`` for 64-bit form-finding
@@ -1875,7 +1950,16 @@ class StructData(TSMixin, pyg.data.Data):
             raise ValueError(f"dtype must be a floating point dtype, got {dtype}.")
 
         # apply also converts the tensors in metadata, i.e. the default values
-        return self.clone().apply(lambda value: value.to(dtype) if value.is_floating_point() else value)
+        converted = self.clone().apply(lambda value: value.to(dtype) if value.is_floating_point() else value)
+        if "metadata" in converted:
+            for kind in ("node", "edge"):
+                pending = converted._pending_attrs(kind)
+                pending.update({
+                    attr: dtype for attr, attr_dtype in pending.items()
+                    if isinstance(attr_dtype, torch.dtype) and attr_dtype.is_floating_point
+                })
+
+        return converted
 
     def __repr__(self):
         attrs = {k: v for k, v in self._store.items() if k != "metadata"}
@@ -2052,10 +2136,7 @@ class StructData(TSMixin, pyg.data.Data):
     def _resolve_attr_value(self, attr, kwargs, num_rows):
 
         if attr in kwargs:
-            value = kwargs[attr]
-
-            if not isinstance(value, torch.Tensor):
-                value = torch.tensor(value, dtype=getattr(self, attr).dtype)
+            value = torch.as_tensor(kwargs[attr], dtype=getattr(self, attr).dtype)
 
         elif attr in self.metadata["default_attrs"]:
             default = self.metadata["default_attrs"][attr]
@@ -2064,7 +2145,7 @@ class StructData(TSMixin, pyg.data.Data):
 
         else:
             attr_shape = getattr(self, attr).shape[1:]
-            value = getattr(self, attr).new_zeros(attr_shape).repeat(num_rows, 1)
+            value = getattr(self, attr).new_zeros((num_rows, *attr_shape))
 
         if value.dim() == 0:
             value = value.unsqueeze(0)
@@ -2344,9 +2425,6 @@ class StructData(TSMixin, pyg.data.Data):
 
     def _nodes_to_set(self, attr, mask, value):
 
-        if attr not in self.metadata["node_attr_list"]:
-            raise ValueError(f"Unexpected node attribute '{attr}'. Expected an attribute in: {list(self.metadata['node_attr_list'])}")
-
         if attr in ("expansion_id", "expansion_position", "pattern_id"):
             raise ValueError(f"'{attr}' is pattern bookkeeping and cannot be set.")
 
@@ -2370,19 +2448,25 @@ class StructData(TSMixin, pyg.data.Data):
         to propagate the update to the rest of their expansions.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set. ``value`` is cast to its dtype. A
+                new attribute takes the shape of ``value`` and its declared dtype, or else the
+                dtype of ``value``, and the other nodes get zero.
             mask (torch.Tensor): boolean tensor of shape ``[num_nodes]``. Selects the nodes
                 to set.
             value (torch.Tensor): one row per ``True`` entry in ``mask``, in the same order.
 
         Raises:
-            ValueError: if ``attr`` is not a registered node attribute, or is pattern
-                bookkeeping (``expansion_id``, ``expansion_position``, ``pattern_id``).
+            ValueError: if ``attr`` is pattern bookkeeping (``expansion_id``,
+                ``expansion_position``, ``pattern_id``).
             ValueError: if ``mask`` does not have ``num_nodes`` entries.
             ValueError: if ``value`` does not have one row per ``True`` entry in ``mask``.
+            ValueError: if ``attr`` is new and its name is taken by an edge attribute, is
+                reserved or is already used by the graph.
         """
 
         nodes = self._nodes_to_set(attr, mask, value)
+        value = value.to(self._attr_dtype(attr, "node", value.dtype))
+        self._register_attrs("node", {attr: value})
 
         current = getattr(self, attr)
         current[nodes] = value
@@ -2397,7 +2481,8 @@ class StructData(TSMixin, pyg.data.Data):
         copied verbatim.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set. ``value`` is cast, and a new attribute
+                is registered, as in ``set_node_attr``.
             mask (torch.Tensor): boolean tensor of shape ``[num_nodes]``. Selects the nodes
                 to set.
             value (torch.Tensor): one row per ``True`` entry in ``mask``, in the same order.
@@ -2409,8 +2494,8 @@ class StructData(TSMixin, pyg.data.Data):
                 level, i.e. to the whole expansion.
 
         Raises:
-            ValueError: if ``attr`` is not a registered node attribute, or is pattern
-                bookkeeping (``expansion_id``, ``expansion_position``, ``pattern_id``).
+            ValueError: if ``attr`` is pattern bookkeeping (``expansion_id``,
+                ``expansion_position``, ``pattern_id``).
             ValueError: if ``mask`` does not have ``num_nodes`` entries.
             ValueError: if ``value`` does not have one row per ``True`` entry in ``mask``.
             ValueError: if no pattern is registered.
@@ -2422,12 +2507,16 @@ class StructData(TSMixin, pyg.data.Data):
             ValueError: if a node that several copies were merged into (see the ``merge_attr``
                 argument of ``add_nodes_by_pattern``) would get different values through them,
                 e.g. a node on a mirror plane moved off the plane.
+            ValueError: if ``attr`` is new and its name is taken by an edge attribute, is
+                reserved or is already used by the graph.
         """
 
         nodes = self._nodes_to_set(attr, mask, value)
+        value = value.to(self._attr_dtype(attr, "node", value.dtype))
 
         pattern_id = self._single_pattern(nodes, outside_hint="Set them via set_node_attr().")
         if pattern_id is None:
+            self._register_attrs("node", {attr: value})
             return
 
         if torch.any(torch.bincount(self.expansion_id.view(-1)[nodes]) > 1):
@@ -2460,7 +2549,7 @@ class StructData(TSMixin, pyg.data.Data):
         order = torch.argsort(rows, stable=True)
         rows, new_values, row_positions = rows[order], new_values[order], row_positions[order]
 
-        current = getattr(self, attr)
+        current = getattr(self, attr) if attr in self.metadata["node_attr_list"] else new_values[:0]
         tolerance = self._tolerance(torch.cat([current.reshape(-1), new_values.reshape(-1)])) if new_values.is_floating_point() else 0
 
         shared = rows[1:] == rows[:-1]
@@ -2478,6 +2567,8 @@ class StructData(TSMixin, pyg.data.Data):
         first = torch.ones_like(rows, dtype=torch.bool)
         first[1:] = ~shared
 
+        self._register_attrs("node", {attr: value})
+        current = getattr(self, attr)
         current[rows[first]] = new_values[first]
         setattr(self, attr, current)
 
@@ -2502,7 +2593,7 @@ class StructData(TSMixin, pyg.data.Data):
         name selects a whole expansion in this case.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set.
             names (list[str]): node name for each row of ``value``.
             value (torch.Tensor): one row per entry in ``names``.
 
@@ -2539,7 +2630,7 @@ class StructData(TSMixin, pyg.data.Data):
         ``set_node_attr``.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set.
             expansion_ids (list[int]): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``.
             expansion_positions (list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
             value (torch.Tensor): one row per entry in ``expansion_ids``/``expansion_positions``.
@@ -2562,7 +2653,7 @@ class StructData(TSMixin, pyg.data.Data):
         ``set_node_attr_by_pattern``.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set.
             expansion_ids (list[int]): expansion id for each row of ``value`` as given by ``add_nodes_by_pattern``.
             expansion_positions (list[int]): position in the expansion for each row of ``value`` as given by ``add_nodes_by_pattern``.
             value (torch.Tensor): one row per entry in ``expansion_ids``/``expansion_positions``.
@@ -2597,7 +2688,7 @@ class StructData(TSMixin, pyg.data.Data):
         one, by ``add_nodes_by_pattern`` or ``merge``, address the node it was merged into.
 
         Args:
-            attr (str): name of the registered node attribute to set.
+            attr (str): name of the node attribute to set.
             expansion_ids (list[int]): expansion id for each row of ``value``.
             level_positions (list[list[int]] | torch.Tensor): for each row of ``value``, the node's
                 position on every level of the pattern, innermost first. Shape [N, L] for N rows
@@ -2647,7 +2738,7 @@ class StructData(TSMixin, pyg.data.Data):
         indices, then calls ``set_edge_attr``.
 
         Args:
-            attr (str): name of the registered edge attribute to set.
+            attr (str): name of the edge attribute to set.
             src_expansion_ids (list[int]): expansion id for each edge's source as given by ``add_nodes_by_pattern``.
             dest_expansion_ids (list[int]): expansion id for each edge's destination as given by ``add_nodes_by_pattern``.
             src_expansion_positions (list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
@@ -2676,7 +2767,7 @@ class StructData(TSMixin, pyg.data.Data):
         indices, then calls ``set_edge_attr_by_pattern``.
 
         Args:
-            attr (str): name of the registered edge attribute to set.
+            attr (str): name of the edge attribute to set.
             src_expansion_ids (list[int]): expansion id for each edge's source as given by ``add_nodes_by_pattern``.
             dest_expansion_ids (list[int]): expansion id for each edge's destination as given by ``add_nodes_by_pattern``.
             src_expansion_positions (list[int]): position in the expansion for each edge's source as given by ``add_nodes_by_pattern``.
@@ -2714,7 +2805,7 @@ class StructData(TSMixin, pyg.data.Data):
         one, by ``add_nodes_by_pattern`` or ``merge``, address the node it was merged into.
 
         Args:
-            attr (str): name of the registered edge attribute to set.
+            attr (str): name of the edge attribute to set.
             src_expansion_ids (list[int]): expansion id for each edge's source.
             dest_expansion_ids (list[int]): expansion id for each edge's destination.
             src_level_positions (list[list[int]] | torch.Tensor): for each edge's source, its
@@ -2772,10 +2863,7 @@ class StructData(TSMixin, pyg.data.Data):
         return torch.where(self.directed_mask.view(-1)[edges], edges, self.reciprocal_edge.view(-1)[edges])
 
 
-    def _edges_to_set(self, attr, mask, value):
-
-        if attr not in self.metadata["edge_attr_list"]:
-            raise ValueError(f"Unexpected edge attribute '{attr}'. Expected an attribute in: {list(self.metadata['edge_attr_list'])}")
+    def _edges_to_set(self, mask, value):
 
         mask = mask.view(-1)
 
@@ -2808,7 +2896,9 @@ class StructData(TSMixin, pyg.data.Data):
         use ``set_edge_attr_by_pattern`` to copy the value to the rest of their edge families.
 
         Args:
-            attr (str): name of the registered edge attribute to set.
+            attr (str): name of the edge attribute to set. A new attribute takes the shape of
+                ``value`` and its declared dtype, or else the dtype of ``value``, and the other
+                edges get zero.
             mask (torch.Tensor): boolean tensor of shape ``[num_edges]``. Selects the edges
                 to set; for each undirected edge, its forward or reciprocal may be selected
                 interchangeably, but not both.
@@ -2817,14 +2907,16 @@ class StructData(TSMixin, pyg.data.Data):
                 the GPU for a float32 structure there; gradients flow through the cast.
 
         Raises:
-            ValueError: if ``attr`` is not a registered edge attribute.
             ValueError: if ``mask`` does not have ``num_edges`` entries.
             ValueError: if ``value`` does not have one row per ``True`` entry in ``mask``.
             ValueError: if ``mask`` selects both the forward and reciprocal row of the
                 same edge.
+            ValueError: if ``attr`` is new and its name is taken by a node attribute, is
+                reserved or is already used by the graph.
         """
 
-        edges = self._edges_to_set(attr, mask, value)
+        edges = self._edges_to_set(mask, value)
+        self._register_attrs("edge", {attr: value})
 
         self._modify_edge_attr_and_reciprocal(attr, edges, value)
 
@@ -2843,7 +2935,8 @@ class StructData(TSMixin, pyg.data.Data):
         open here too.
 
         Args:
-            attr (str): name of the registered edge attribute to set.
+            attr (str): name of the edge attribute to set. A new attribute is registered as in
+                ``set_edge_attr``.
             mask (torch.Tensor): boolean tensor of shape ``[num_edges]``. Selects the edges
                 to set; for each undirected edge, its forward or reciprocal may be selected
                 interchangeably, but not both.
@@ -2858,7 +2951,6 @@ class StructData(TSMixin, pyg.data.Data):
                 edges count as copies of each other.
 
         Raises:
-            ValueError: if ``attr`` is not a registered edge attribute.
             ValueError: if ``mask`` does not have ``num_edges`` entries.
             ValueError: if ``value`` does not have one row per ``True`` entry in ``mask``.
             ValueError: if ``mask`` selects both the forward and reciprocal row of the
@@ -2872,14 +2964,17 @@ class StructData(TSMixin, pyg.data.Data):
                 the pattern.
             ValueError: if two selected edges are pattern copies of each other but were given
                 different values.
+            ValueError: if ``attr`` is new and its name is taken by a node attribute, is
+                reserved or is already used by the graph.
         """
 
-        edges = self._edges_to_set(attr, mask, value)
+        edges = self._edges_to_set(mask, value)
 
         src, dst = self.edge_index[0, edges], self.edge_index[1, edges]
 
         pattern_id = self._single_pattern(src, dst, outside_hint="Set them via set_edge_attr().")
         if pattern_id is None:
+            self._register_attrs("edge", {attr: value})
             return
 
         sib_src, sib_dst, seed_edge = self._expand_edge_indices_by_pattern(src, dst, pattern_id, replicate_levels)
@@ -2902,6 +2997,7 @@ class StructData(TSMixin, pyg.data.Data):
                 "different values. Select one edge per edge family, or give them the same value."
             )
 
+        self._register_attrs("edge", {attr: value})
         self._modify_edge_attr_and_reciprocal(attr, sib_edges, sib_value)
 
     def add_patterns(self, patterns: dict, transform_attrs: list = None):
@@ -2945,7 +3041,7 @@ class StructData(TSMixin, pyg.data.Data):
                 "transform attribute."
             )
 
-        invalid_transform_attrs = set(transform_attrs) & set(self.metadata["edge_attr_list"])
+        invalid_transform_attrs = set(transform_attrs) & (set(self.metadata["edge_attr_list"]) | set(self._pending_attrs("edge")))
         if invalid_transform_attrs:
             raise ValueError(
                 f"{sorted(invalid_transform_attrs)} is a registered edge attribute and cannot be "
@@ -3070,12 +3166,12 @@ class StructData(TSMixin, pyg.data.Data):
 
         Args:
             n (int): number of nodes.
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any
@@ -3145,12 +3241,12 @@ class StructData(TSMixin, pyg.data.Data):
 
         Args:
             n (int): number of nodes along each side of the triangle. Must be at least 2.
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any
@@ -3264,12 +3360,12 @@ class StructData(TSMixin, pyg.data.Data):
                 is closed and every angular edge connects a different pair of nodes.
             n_rings (int): number of concentric rings (excluding the center node). Must be at
                 least 2.
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any
@@ -3384,12 +3480,12 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             n (int): number of rows.
             m (int): number of columns.
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any
@@ -3503,12 +3599,12 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             n_sectors (int): number of angular sectors.
             n_rings (int): number of rings along the axis.
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any
@@ -3605,12 +3701,12 @@ class StructData(TSMixin, pyg.data.Data):
         Args:
             n_sectors (int): number of angular sectors (meridians).
             n_rings (int): number of intermediate horizontal rings (excluding poles).
-            node_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            node_attrs (dict[str, torch.Tensor | callable]): mapping of
                 node attribute names to either a tensor of shape ``[N, *]`` or
                 ``[1, *]`` (broadcast over all nodes), or a callable whose
                 parameter names are resolved from the node defaults listed above as well as any
                 other node attributes already defined earlier.
-            edge_attrs (dict[str, torch.Tensor | callable]): mapping of registered
+            edge_attrs (dict[str, torch.Tensor | callable]): mapping of
                 edge attribute names to either a tensor of shape ``[E, *]`` or
                 ``[1, *]`` (broadcast over all edges), or a callable whose
                 parameter names are resolved from the edge defaults listed above or any

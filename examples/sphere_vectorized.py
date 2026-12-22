@@ -10,7 +10,7 @@ node_attrs = {
 }
 
 edge_attrs = {
-    "force": torch.empty((0), dtype=torch.long)
+    "force": torch.empty((0), dtype=torch.float)
 }
 
 data = StructData(
